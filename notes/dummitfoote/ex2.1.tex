@@ -1,45 +1,3 @@
-% https://github.com/SeniorMars/dotfiles/tree/main/latex_template
-% https://castel.dev/post/lecture-notes-1/
-
-\documentclass{report}
-\input{template/preamble}
-
-\title{dummit and foote notes}
-\author{Tony Lin}
-\date{}
-
-\begin{document}
-% \maketitle
-\pdfbookmark[section]{\contentsname}{toc}
-\tableofcontents
-\pagebreak
-
-\refstepcounter{chapter}
-\chapter{Subgroups}
-\section{Definition and examples}
-\dfn{Subgroup}{
-	Let G be a group. $H \le G$ (is a subgroup of G) if $H \neq \emptyset$ and H is closed under multiplication and inverse.
-}
-\prop{The subgroup Criterion}{
-	If H is a subset of G, H is a subgroup of G iff:
-	\begin{enumerate}
-		\item $H \neq \emptyset$
-		\item $\forall x, y \in H, xy^{-1} \in H$
-	\end{enumerate}
-	If H is finite, don't need to check that its closed under inverses
-}
-\prf
-$\imp$If H is subgroup, (1) and (2) hold by the definition of a subgroup and H containing the identity of G
-
-$\impb$ (1) $\exs x \in H$. Let $y = x$, $xx^{-1} \in H$ so $1 \in H$ (by (2)).
-
-Now let $x = 1$, $1x^{-1} \in H$ so $x^{-1} \in H$. Thus H is closed under inverses ($x \in H \rightarrow x^{-1} \in H$).
-
-Let $x, y \in H$. By the above, $y^{-1} \in H$. By (2), $x(y^{-1})^{-1} = xy \in H$. Thus H is closed under multiplication.
-\Qed
-
-If H is finite and closed under multiplication, let $x \in H$. Finite number of $x, x^2, x^3, ...$ so $x^a = x^b$ for some $a, b$ and $b > a$. Let $n = b-a$ then $x^n = 1$ ie every element $x \in H$ has finite order. Multiply both side by $x^{-1}$: $x^{n-1}=x^{-1}$. Since $x^{n-1} \in H$, H is closed under inverse.
-
 \ex{}{
 	Let G be a group. 
 
@@ -57,12 +15,13 @@ If H is finite and closed under multiplication, let $x \in H$. Finite number of 
 }
 
 \sol
-
-a) $(a+a\i)-(b+b\i) = (a-b)+(a-b)\i$ which is in the subset $(a-b \in \bbR)$ therefore by proposition 2.1.1, (a) is a subgroup. \Qed
-
-b) $re^{\i\theta}$ where r = 1. $e^{\i\theta_1}e^{-\i\theta_2} = e^{\i(\theta_1-\theta_2)}$ which is in the set of complex numbers of absolute value 1.
-
-c) 
+\begin{enumerate}[label=(\alph*)]
+    \item $(a+a\i)-(b+b\i) = (a-b)+(a-b)\i$ which is in the subset $(a-b \in \bbR)$ therefore by proposition 2.1.1, (a) is a subgroup. \Qed
+    \item $re^{\i\theta}$ where r = 1. $e^{\i\theta_1}e^{-\i\theta_2} = e^{\i(\theta_1-\theta_2)}$ which is in the set of complex numbers of absolute value 1.
+    \item $bk_1=dk_2=n$, $\frac{a}{b}-\frac{c}{d}=\frac{ad-bc}{bd}=\frac{an^3k_1-cn^3k_2}{(k_1k_2)^2}$ $(k_1k_2)^2 | n$
+    \item $\frac{a}{b}-\frac{c}{d}=\frac{ad-bc}{bd}$ If b,d r
+    \item $(\frac{a}{b})^{1/2}(\frac{c}{d})^{-1/2}=\frac{(ad)^{1/2}}{(bc)^{1/2}}\in H$
+\end{enumerate}
 
 \ex{}{
 2. In each of (a) - (e) prove that the specified subset is not a subgroup of the given group:
@@ -86,6 +45,11 @@ $x \in G \mid |x| = n \cup \{1\}$
 
     (b) \( \{1, r^2, sr, sr^3 \} \)
 }
+\sol Finite, so only need to check if closed under operation.
+\begin{enumerate}[label=(\alph*)]
+    \item $1x=x$, $r^2*r^2 = 1$, $r^2*s=sr^2$, $r^2*sr^2=s$, $s*s=1$, $s*sr^2=r^2$,$sr^2*sr^2=1$
+    \item $r^2(r^2)=1$, $r^2(sr)=sr^3$, $r^2(sr^3)=sr$, $sr(r^2)=sr^3$, $sr(sr)=1$, $sr(sr^3)=r^2$, $sr^3(r^2)=sr$, $sr^3(sr)=r^2$, $sr^3(sr^3)=1$
+\end{enumerate}
 
 \ex{}{
     Give an explicit example of a group G and an infinite subset H of G that is closed under  the group operation but is not a subgroup of G.
@@ -95,10 +59,11 @@ $x \in G \mid |x| = n \cup \{1\}$
 \ex{}{
     Prove that G cannot have a subgroup H with $|H| = n-1$, where $n = |G|>2$.
 }
-
+\sol If $|H|=n-1$, it must have 1 and there must be an element g in G that is not in H. Because G is closed, $gh_1 = h_2\in H$ where $h_1$ is some element not equal to 1 in H. since $|G|>2$, $|H|>1$ therefore $h_1$ must exist. $gh_1\neq g$ since $h_1\neq 1$ and 1 is unique If $gh_1=h_2$, $g=h_2h_1 ^{-1}\in H$ assuming H is a group. But g is not in H, therefore contradiction. \Qed
 \ex{}{
     Let \( G \) be an abelian group. Prove that \( \{g \in G \mid |g| < \infty\} \) is a subgroup of \( G \) (called the torsion subgroup of \( G \)). Give an explicit example where this set is not a subgroup when \( G \) is non-abelian.
 }
+\sol Need to prove $(xy ^{-1})^{n} \in H$. $x^{m_1} = 1$ and $y^{m_2}=1$. Since G is abelian, $(xy ^{-1})^{m_1m_2}=(x^{m_1})^{m_2}(y^{m_2})^{m_1}=1 \in H.$ 
 
 \ex{}{
     Fix some \( n \in \mathbb{Z} \) with \( n > I \). Find the torsion subgroup (cf. the previous exercise) of \( \mathbb{Z} \times (\mathbb{Z}/n\mathbb{Z}) \). Show that the set of elements of infinite order together with the identity is not a subgroup of this direct product.
@@ -171,10 +136,12 @@ $\det(AB ^{-1}) = \det(A)\det(B ^{-1}) = 1*1/\det(B ^{-1}) = 1$ \Qed
 \ex{}{
     Let H be a subgroup of the additive group of rational numbers with the property that  $1/x \in H$ for every nonzero element x of H. Prove that H = 0 or Q.
 }
+\sol If H = 0, H is a subgroup. Let $x\in H$. $x = a/b$ for some integer a and b. $xb=a\in H$ (since H is closed under addition, x+x b times). If a is in H, $1/a$ is in H. Now $a*1/a=1\in H$. Since H is closed under addition and inverses, $Z\in H$. All $1/Z$ also in H. For any integer q, $1/q$ is in H. Take $p*1/q$ to get all rationals therefore if H is a subgroup $\neq 0$, H must be Q.
 
 \ex{}{
     Show that $\{x\in D_{2n}\mid x^2=1\}$ is not a subgroup of $D_{2n}$ (here $n\geq 3$).
 }
+\sol $s ^{-1}=s$, $r_n(s ^{-1})*r_n(s ^{-1})\neq 1, \notin H$
 
 \ex{}{
     Let $H_1\leq H_2\leq ...$ be an ascending chain of subgroups of G. Prove that $\cup^{\infty}_{i=1}H_i$ is a subgroup of G.
@@ -187,10 +154,4 @@ $\det(AB ^{-1}) = \det(A)\det(B ^{-1}) = 1*1/\det(B ^{-1}) = 1$ \Qed
 \ex{}{
     Let \( n \in \mathbb{Z}^+ \) and let \( F \) be a field. Prove that the set \( \{ (a_{ij}) \in GL_n(F) \mid a_{ij} = 0 \text{ for all } i > j, \text{ and } a_{ii} = 1 \text{ for all } i \} \) is a subgroup of \( GL_n(F) \).
 }
-
-\chapter{Quotient Groups and Homomorphisms}
-\section{Definitions and Examples}
-
-
-\end{document}
 
