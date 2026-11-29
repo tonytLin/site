@@ -218,7 +218,7 @@ main{
 	transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
-.book_card:has(.book_card_link[href]:not([href=""]):not([href^="#"])):hover{
+.book_card:hover{
 	border-color: var(--card-hover-border-color);
 	box-shadow: 0 16px 32px rgba(0, 0, 0, 0.35);
 	transform: translateY(-3px);
