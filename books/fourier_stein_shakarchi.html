@@ -9,17 +9,31 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8">
-		<title>Book One — Books</title>
+		<title>Fourier Analysis: An Introduction</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="color-scheme" content="dark">
 		<meta name="theme-color" content="#312b2f">
-		<meta name="description" content="Book One by Author Name.">
+		<meta name="description" content="Fourier Analysis: An Introduction by Stein and Shakarchi">
 		<meta name="robots" content="noindex">
 		<link rel="icon" href="/assets/favicon.ico" sizes="48x48">
 		<link rel="icon" type="image/png" sizes="512x512" href="/assets/favicon.png">
 		<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 		<link rel="stylesheet" type="text/css" href="/assets/css/fonts.css">
 		<link rel="stylesheet" type="text/css" href="/assets/css/theme.css">
+		<script>
+			window.MathJax = {
+				tex: {
+					inlineMath: [['$', '$'], ['\\(', '\\)']],
+					displayMath: [['$$', '$$'], ['\\[', '\\]']],
+					processEscapes: true,
+					processEnvironments: true
+				},
+				options: {
+					skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+				}
+			};
+		</script>
+		<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js"></script>
 	</head>
 	<body>
 		<div id="page_container">
@@ -39,11 +53,15 @@
 							<div class="book_detail_body">
 								<h1 class="page_title">Fourier Analysis: An Introduction</h1>
 								<p class="book_detail_author">Elias M. Stein & Rami Shakarchi</p>
-								<div class="book_detail_description">
-									<p>
-									</p>
-								</div>
-							</div>
+                                <div class="book_detail_description">
+                                    <p>For $f \in L^1(\mathbb{T})$, the Fourier coefficients are</p>
+
+                                    $$
+                                        \hat{f}(n) = \frac{1}{2\pi}\int_{-\pi}^{\pi} f(x)e^{-inx}\,dx .
+                                    $$
+
+                                    <p>Inline also works with \( e^{i\pi} + 1 = 0 \).</p>
+                                </div>
 						</article>
 					</main>
 				</div>
