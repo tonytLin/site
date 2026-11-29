@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 750" role="img" aria-labelledby="title-book-one">
+  <title id="title-book-one">Placeholder cover — Book One</title>
+  <rect width="600" height="750" fill="#332a2e"/>
+  <circle cx="300" cy="340" r="130" fill="#b99a6b"/>
+  <circle cx="300" cy="340" r="175" fill="none" stroke="#d9d2c3" stroke-width="1.5" opacity="0.35"/>
+  <circle cx="300" cy="340" r="220" fill="none" stroke="#d9d2c3" stroke-width="1.5" opacity="0.18"/>
+  <text x="300" y="680" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="21" letter-spacing="7" fill="#d9d2c3" opacity="0.85">BOOK ONE</text>
+</svg>
