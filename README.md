@@ -34,7 +34,9 @@ The spacing rhythm is set by `.book_grid` (heading to grid) and `.book_section +
 
 - **Cover** — point `src` at your image in `assets/covers/` (JPG, PNG, or SVG).
   Covers are displayed in a 4:5 frame; other ratios are center-cropped by `object-fit: cover`.
-- **Link** — point `href` at `/books/<slug>/` (see the template below).
+- **Link** — point `href` at `/books/<slug>/` (see the template below). Linked cards show a
+  small arrow on the cover and lift on hover; a card with a bare `<a class="book_card_link">`
+  (no `href`) stays unlinked and shows neither.
 - **Text** — update `.book_card_title` and `.book_card_author`.
 - **Rating** — add `<span class="book_card_rating">8 / 10</span>` after the author on
   books you have rated. It renders as a small badge at the bottom of the card; books without

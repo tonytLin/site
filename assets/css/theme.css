@@ -210,6 +210,7 @@ main{
 }
 
 .book_card{
+	position: relative;
 	background: var(--card-background-color);
 	border: 1px solid var(--card-border-color);
 	border-radius: 6px;
@@ -217,7 +218,7 @@ main{
 	transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
-.book_card:hover{
+.book_card:has(.book_card_link[href]:not([href=""]):not([href^="#"])):hover{
 	border-color: var(--card-hover-border-color);
 	box-shadow: 0 16px 32px rgba(0, 0, 0, 0.35);
 	transform: translateY(-3px);
@@ -241,6 +242,31 @@ main{
 	outline: 2px solid var(--alternate-accent-color-two);
 	outline-offset: -2px;
 	border-radius: 6px;
+}
+
+.book_card_link[href]:not([href=""]):not([href^="#"])::after{
+	position: absolute;
+	top: calc(var(--text-size) * 0.55);
+	right: calc(var(--text-size) * 0.55);
+	width: calc(var(--text-size) * 1.15);
+	height: calc(var(--text-size) * 1.15);
+	border: 1px solid rgba(237, 232, 220, 0.4);
+	border-radius: 50%;
+	background-color: rgba(20, 18, 20, 0.55);
+	background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Cpath%20d='M3%208h9M8.5%204.5%2012%208l-3.5%203.5'%20fill='none'%20stroke='%23EDE8DC'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 44%;
+	content: "";
+	-webkit-backdrop-filter: blur(2px);
+	backdrop-filter: blur(2px);
+	pointer-events: none;
+	transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.book_card:hover .book_card_link[href]:not([href=""]):not([href^="#"])::after{
+	border-color: rgba(237, 232, 220, 0.65);
+	background-color: rgba(20, 18, 20, 0.75);
 }
 
 .book_cover{

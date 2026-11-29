@@ -41,7 +41,8 @@
 									href, cover image, title, and author. Covers display in a 4:5 frame (center-cropped).
 									The href points at a page built from templates/book.html.
 									An optional <span class="book_card_rating">8 / 10</span> can go after
-									the author on books you have rated.
+									the author on books you have rated. Cards with an href get a small
+									arrow on the cover; omit the href for unlinked books.
 								-->
 								<li class="book_card">
 									<a class="book_card_link" href="/books/book.html">
@@ -52,11 +53,21 @@
 										</span>
 									</a>
 								</li>
+								<li class="book_card">
+									<a class="book_card_link">
+										<img class="book_cover" src="/assets/covers/mending_of_broken_bones.jpg" alt="" width="600" height="750" loading="lazy" decoding="async">
+										<span class="book_card_body">
+											<span class="book_card_title">The Mending of Broken Bones</span>
+											<span class="book_card_author">Paul Lockhart</span>
+											<span class="book_card_rating">8 / 10</span>
+										</span>
+									</a>
+								</li>
 							</ul>
 						</section>
 
 						<section class="book_section" aria-labelledby="fiction-title">
-							<h2 class="page_title" id="literature-title">Fiction</h2>
+							<h2 class="page_title" id="fiction-title">Fiction</h2>
 							<ul class="book_grid">
 								<li class="book_card">
 									<a class="book_card_link">
