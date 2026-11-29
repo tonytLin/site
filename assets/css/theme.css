@@ -311,9 +311,16 @@ main{
 	line-height: 1.3;
 }
 
+.book_card_body:has(.book_card_rating)::after{
+	flex: 1 1 auto;
+	order: 4;
+	min-height: calc(var(--text-size) * 0.25);
+	content: "";
+}
+
 .book_card_rating{
 	align-self: flex-start;
-	margin-top: auto;
+	order: 5;
 	padding: calc(var(--text-size) * 0.05) calc(var(--text-size) * 0.45);
 	border: 1px solid var(--card-hover-border-color);
 	border-radius: 4px;
