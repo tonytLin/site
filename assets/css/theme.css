@@ -377,7 +377,7 @@ main{
 	text-transform: uppercase;
 }
 
-.book_detail_description{
+.book_detail_text{
 	max-width: 46em;
 	min-width: 0;
 }

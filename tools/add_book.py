@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+from datetime import datetime
 
 import argparse
 import html
@@ -7,7 +8,6 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -203,6 +203,8 @@ def build_card(
     """Return an indented <li class="book_card"> block."""
     esc_title = html.escape(title, quote=True)
     esc_author = html.escape(author, quote=True)
+    current_date = datetime.now().strftime("%b %d %Y")
+
     i1 = base_indent + unit
     i2 = i1 + unit
     i3 = i2 + unit
@@ -215,6 +217,7 @@ def build_card(
             f'{i2}<span class="book_card_body">',
             f'{i3}<span class="book_card_title">{esc_title}</span>',
             f'{i3}<span class="book_card_author">{esc_author}</span>',
+            f'{i3}<span class="book_card_date">{current_date}</span>',
             f'{i3}<span class="book_card_rating">Reading</span>',
             f'{i2}</span>',
             f'{i1}</a>',
