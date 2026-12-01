@@ -217,7 +217,7 @@ def build_card(
             f'{i2}<span class="book_card_body">',
             f'{i3}<span class="book_card_title">{esc_title}</span>',
             f'{i3}<span class="book_card_author">{esc_author}</span>',
-            f'{i3}<span class="book_card_date">{current_date}</span>',
+            f'{i3}<span class="book_card_date">Started {current_date}</span>',
             f'{i3}<span class="book_card_rating">Reading</span>',
             f'{i2}</span>',
             f'{i1}</a>',
