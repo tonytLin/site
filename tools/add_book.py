@@ -12,7 +12,7 @@ import time
 import unicodedata
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -227,7 +227,7 @@ def build_card(
 
 
 def insert_card(document: str, section: dict, card: dict) -> tuple[str, str]:
-    """Insert a card at the end of a section's grid, matching its indentation."""
+    """Insert a card at the top of a section's grid, matching its indentation."""
     grid_open = section["grid_open"]
     grid_close = section["grid_close"]
 
@@ -236,19 +236,19 @@ def insert_card(document: str, section: dict, card: dict) -> tuple[str, str]:
     if close_indent.strip():
         close_indent = ""
 
-    # Prefer the indentation of the last existing card in this grid.
-    base_indent = None
-    unit = "\t" if "\t" in close_indent else "  "
     list_items = list(re.finditer(r"<li\b", document[grid_open:grid_close]))
     if list_items:
-        item_pos = grid_open + list_items[-1].start()
-        item_line_start = document.rfind("\n", 0, item_pos) + 1
-        base_indent = document[item_line_start:item_pos]
+        first_position = grid_open + list_items[0].start()
+        insert_at = document.rfind("\n", 0, first_position) + 1
+        base_indent = document[insert_at:first_position]
+        unit = "\t" if "\t" in base_indent else "  "
         if close_indent and base_indent.startswith(close_indent):
             extra = base_indent[len(close_indent):]
             if extra:
                 unit = extra
-    if base_indent is None:
+    else:
+        insert_at = close_line_start
+        unit = "\t" if "\t" in close_indent else "  "
         base_indent = close_indent + unit
 
     block = build_card(
@@ -259,8 +259,8 @@ def insert_card(document: str, section: dict, card: dict) -> tuple[str, str]:
         unit=unit,
     )
 
-    # insert at the start of the closing </ul> line, leaving a blank line above
-    updated = document[:close_line_start] + "\n" + block + "\n" + document[close_line_start:]
+    # place the new card before the existing first card, with a blank line after it
+    updated = document[:insert_at] + block + "\n\n" + document[insert_at:]
     return updated, block
 
 
@@ -423,6 +423,19 @@ def main() -> None:
     while not author:
         author = ask("Author (required)", "Unknown author")
 
+    manual_cover_url = ""
+    if chosen is None:
+        while True:
+            manual_cover_url = ask(
+                "Cover image URL (optional, leave blank for template.svg)"
+            )
+            if not manual_cover_url:
+                break
+            parsed = urlparse(manual_cover_url)
+            if parsed.scheme in {"http", "https"} and parsed.netloc:
+                break
+            print("  Enter a full http(s) URL, or leave blank.")
+
     print("\nShelf:")
     for number, section in enumerate(sections, 1):
         print(f"  {number}. {section['title']}")
@@ -444,26 +457,29 @@ def main() -> None:
     stem = unique_cover_stem(slugify(title))
     cover_src = TEMPLATE_COVER
 
+    if chosen is not None:
+        cover_urls = cover_candidates(chosen)
+    elif manual_cover_url:
+        cover_urls = [manual_cover_url]
+    else:
+        cover_urls = []
+
     if args.dry_run:
-        if chosen:
-            candidates = cover_candidates(chosen)
-            if candidates:
-                cover_src = f"/assets/covers/{stem}.webp"
-                print(f"\n[dry run] Would try {len(candidates)} cover URL(s): {candidates[0]}")
-            else:
-                print("\n[dry run] No cover found; would use template.svg")
+        if cover_urls:
+            cover_src = f"/assets/covers/{stem}.webp"
+            print(f"\n[dry run] Would use cover: {cover_urls[0]}")
         else:
-            print("\n[dry run] Manual entry; would use template.svg")
+            print("\n[dry run] No cover provided; would use template.svg")
     else:
         COVERS_DIR.mkdir(parents=True, exist_ok=True)
-        if chosen:
-            downloaded = download_cover(cover_candidates(chosen), stem)
-            if downloaded:
-                cover_src = downloaded
-            else:
-                print("  No usable cover found; using template.svg")
+        downloaded = download_cover(cover_urls, stem) if cover_urls else None
+        if downloaded:
+            cover_src = downloaded
         else:
-            print("  Using template.svg (no API result to pull a cover from)")
+            if cover_urls:
+                print("  No usable cover found; using template.svg")
+            else:
+                print("  Using template.svg (no cover image).")
 
     card = {
         "title": title,
@@ -483,7 +499,7 @@ def main() -> None:
     temporary = INDEX.with_name(INDEX.name + ".tmp")
     temporary.write_text(updated, encoding="utf-8")
     temporary.replace(INDEX)
-    print(f'\nAdded "{title}" to {section["title"]}.')
+    print(f'\nAdded "{title}" to the top of {section["title"]}.')
     print(f"Cover: {cover_src}")
     print("index.html updated. Review with: git diff index.html")
 
