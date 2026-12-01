@@ -360,7 +360,9 @@ main{
 }
 
 .book_detail_cover_link:hover .book_detail_cover{
-	opacity: 0.92;
+	border-color: var(--card-hover-border-color);
+	box-shadow: 0 16px 32px rgba(0, 0, 0, 0.35);
+	transform: translateY(-3px);
 }
 
 .book_detail_cover{
