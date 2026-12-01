@@ -1,22 +1,13 @@
-# tonytLin.github.io
+Thanks to Open Library for the book covers.
 
-## Preview locally
-
-```sh
-python -m http.server 8000
-```
-
-## Add book
+#### Add book
 
 ```sh
 python tools/add_book.py
 ```
-Searches Open Library for book or manually enter title and author (cover image url and isbn (for link) optional).
-Downloads and resizes 432px webp in asserts/covers as fallback.
+Searches Open Library for book or manually enter title and author (cover image url and isbn [for link to open library] optional).
+Downloads and resizes width 432px webp in assets/covers as fallback.
 Inserts card at the top of chosen shelf.
 
-`--dry-run` to preview without downloading anything or editing `index.html`
+`python tools/add_book.py --dry-run` to preview without downloading anything or editing `index.html`
 
-## Acknowledgements
-
-Thanks to Open Library for book covers.
