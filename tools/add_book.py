@@ -67,7 +67,7 @@ def isbn_from_list(values: list) -> str | None:
 
 
 def cover_url_for_isbn(isbn: str) -> str:
-    return f"https://covers.openlibrary.org/b/isbn/{isbn}-S.jpg"
+    return f"https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg"
 
 
 # ---------------------------------------------------------------------------
