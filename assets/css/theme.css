@@ -244,7 +244,7 @@ main{
 	border-radius: 6px;
 }
 
-.book_card_link[href]:not([href=""]):not([href^="#"])::after{
+.book_card_link[href^="/"]:not([href^="//"])::after{
 	position: absolute;
 	top: calc(var(--text-size) * 0.55);
 	right: calc(var(--text-size) * 0.55);
@@ -264,7 +264,8 @@ main{
 	transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.book_card:hover .book_card_link[href]:not([href=""]):not([href^="#"])::after{
+/* corner arrow: internal page links only, not external Open Library links */
+.book_card:hover .book_card_link[href^="/"]:not([href^="//"])::after{
 	border-color: rgba(237, 232, 220, 0.65);
 	background-color: rgba(20, 18, 20, 0.75);
 }
@@ -353,8 +354,18 @@ main{
 	min-width: 0;
 }
 
+.book_detail_cover_link{
+	display: block;
+	border-radius: 6px;
+}
+
+.book_detail_cover_link:hover .book_detail_cover{
+	opacity: 0.92;
+}
+
 .book_detail_cover{
 	display: block;
+	transition: opacity 160ms ease;
 	width: 100%;
 	height: auto;
 	aspect-ratio: 10 / 16;
