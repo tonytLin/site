@@ -1,0 +1,761 @@
+/* LLM visualizer page */
+
+.llm-page{
+	height: 100vh;
+	height: 100dvh;
+	overflow: hidden;
+	background: #f3f5fa;
+	color: #1f2937;
+}
+
+.llm-page header{
+	max-width: none;
+	padding-left: 20px;
+	padding-right: 20px;
+}
+
+.llm-page #page{
+	height: 100vh;
+	height: 100dvh;
+	min-height: 0;
+	background: transparent;
+	color: inherit;
+}
+
+.llm-page #body_container{
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+.llm-page #main{
+	flex: 1 1 auto;
+	width: 100%;
+	max-width: none;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+}
+
+#llm-stage{
+	position: relative;
+	display: flex;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background-color: #f2f5fa;
+	background-image:
+		radial-gradient(circle at 52% 34%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 58%),
+		radial-gradient(rgba(174, 184, 201, 0.24) 1px, transparent 1px);
+	background-size: auto, 24px 24px;
+}
+
+#llm-viewport{
+	position: relative;
+	z-index: 1;
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 100%;
+	overflow: hidden;
+}
+
+/* --- Architecture panel ----------------------------------------- */
+
+.llm-panel{
+	flex: 0 0 360px;
+	width: 360px;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: linear-gradient(180deg, #fbfcfe 0%, #f6f8fc 100%);
+	border-right: 1px solid rgba(151, 163, 181, 0.28);
+	z-index: 8;
+	transition: flex-basis 220ms ease, width 220ms ease;
+}
+
+.llm-panel.is-collapsed{
+	flex-basis: 52px;
+	width: 52px;
+}
+
+.llm-panel-header{
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 14px;
+	padding: 20px 18px 16px;
+	border-bottom: 1px solid rgba(151, 163, 181, 0.18);
+	min-height: 88px;
+	box-sizing: border-box;
+}
+
+.llm-panel-heading{
+	min-width: 0;
+}
+
+.llm-panel-kicker{
+	display: block;
+	color: #8a94a5;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.15em;
+	line-height: 1.2;
+	text-transform: uppercase;
+}
+
+.llm-panel-title{
+	margin: 3px 0 0;
+	color: #293343;
+	font-family: var(--heading-font-family);
+	font-size: 19px;
+	font-weight: 600;
+	line-height: 1.25;
+}
+
+.llm-panel-toggle{
+	flex: 0 0 auto;
+	display: grid;
+	place-items: center;
+	width: 27px;
+	height: 27px;
+	padding: 0;
+	border: 1px solid rgba(151, 163, 181, 0.42);
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.7);
+	color: #5c687a;
+	font-family: ui-sans-serif, system-ui, sans-serif;
+	font-size: 19px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.llm-panel-toggle:hover{
+	border-color: #7e8da3;
+	color: #263346;
+}
+
+.llm-panel-toggle:focus-visible{
+	outline: 2px solid #5b74ea;
+	outline-offset: 2px;
+}
+
+.llm-panel-body{
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 9px;
+	min-height: 0;
+	padding: 16px 18px 18px;
+	box-sizing: border-box;
+}
+
+.llm-panel-label{
+	color: #677386;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.09em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+
+.llm-panel-textarea{
+	flex: 1 1 auto;
+	width: 100%;
+	min-height: 220px;
+	box-sizing: border-box;
+	resize: none;
+	padding: 12px 13px;
+	border: 1px solid rgba(151, 163, 181, 0.42);
+	border-radius: 6px;
+	outline: none;
+	background: rgba(255, 255, 255, 0.88);
+	color: #283242;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	font-size: 11.5px;
+	line-height: 1.55;
+	tab-size: 2;
+}
+
+.llm-panel-textarea::placeholder{
+	color: #a1aab8;
+}
+
+.llm-panel-textarea:focus{
+	border-color: #6b83d9;
+	box-shadow: 0 0 0 3px rgba(91, 116, 234, 0.12);
+}
+
+.llm-panel-actions{
+	display: flex;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+
+.llm-panel-button{
+	flex: 1 1 auto;
+	padding: 8px 10px;
+	border: 1px solid #435e9e;
+	border-radius: 5px;
+	background: #435e9e;
+	color: #f7f9ff;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 1.2;
+	cursor: pointer;
+}
+
+.llm-panel-button:hover{
+	border-color: #536fb5;
+	background: #536fb5;
+}
+
+.llm-panel-button:focus-visible{
+	outline: 2px solid #5b74ea;
+	outline-offset: 2px;
+}
+
+.llm-panel-button:disabled{
+	cursor: default;
+	opacity: 0.55;
+}
+
+.llm-panel-button--secondary{
+	flex: 0 0 auto;
+	border-color: rgba(151, 163, 181, 0.5);
+	background: transparent;
+	color: #657187;
+}
+
+.llm-panel-button--secondary:hover{
+	border-color: #8995a8;
+	background: rgba(255, 255, 255, 0.55);
+	color: #3f4c60;
+}
+
+.llm-weight-mode{
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	flex: 0 0 auto;
+}
+
+.llm-weight-mode-label{
+	color: #738095;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.09em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+
+.llm-weight-mode-buttons{
+	display: flex;
+	gap: 4px;
+}
+
+.llm-weight-mode-button{
+	flex: 1 1 0;
+	padding: 5px 7px;
+	border: 1px solid rgba(151, 163, 181, 0.4);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.55);
+	color: #657187;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	font-weight: 600;
+	line-height: 1.2;
+	cursor: pointer;
+}
+
+.llm-weight-mode-button:hover{
+	border-color: #8995a8;
+	color: #3f4c60;
+}
+
+.llm-weight-mode-button.is-active{
+	border-color: #536fb5;
+	background: #536fb5;
+	color: #f7f9ff;
+}
+
+.llm-weight-mode-button:focus-visible{
+	outline: 2px solid #5b74ea;
+	outline-offset: 2px;
+}
+
+.llm-panel-status{
+	margin: 0;
+	color: #738095;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	line-height: 1.45;
+}
+
+.llm-panel-status.is-error{
+	color: #a34a4a;
+}
+
+.llm-panel-note{
+	margin: 0;
+	color: #8b95a5;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	line-height: 1.5;
+}
+
+.llm-panel-note code{
+	color: #68758a;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.95em;
+}
+
+.llm-panel-rail{
+	display: none;
+}
+
+.llm-panel.is-collapsed .llm-panel-heading,
+.llm-panel.is-collapsed .llm-panel-body{
+	display: none;
+}
+
+.llm-panel.is-collapsed .llm-panel-header{
+	flex: 0 0 auto;
+	justify-content: center;
+	min-height: 0;
+	padding: 12px 0;
+	border-bottom: 0;
+}
+
+.llm-panel.is-collapsed .llm-panel-rail{
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: center;
+	color: #8b95a5;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	writing-mode: vertical-rl;
+	transform: rotate(180deg);
+}
+
+.llm-compact-labels .llm-label:not(.llm-label--section):not(.llm-label--key){
+	display: none;
+}
+
+#llm-stage canvas{
+	position: absolute;
+	inset: 0;
+	display: block;
+	width: 100%;
+	height: 100%;
+	cursor: grab;
+	touch-action: none;
+}
+
+#llm-stage canvas:active{
+	cursor: grabbing;
+}
+
+.llm-label-layer{
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+/* --- Operation labels ------------------------------------------- */
+
+.llm-op{
+	padding: 0.08em 0.35em;
+	border: 0.08em solid rgba(154, 166, 183, 0.35);
+	border-radius: 0.3em;
+	background: rgba(250, 251, 253, 0.82);
+	color: #5f6c7f;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: calc(8px * var(--label-scale, 1));
+	font-weight: 500;
+	line-height: 1.25;
+	letter-spacing: 0;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+/* --- 3D labels -------------------------------------------------- */
+
+.llm-label{
+	box-sizing: border-box;
+	max-width: 24em;
+	padding: 0.12em 0.5em;
+	border: 0.09em solid rgba(157, 167, 181, 0.32);
+	border-radius: 0.4em;
+	background: rgba(250, 251, 253, 0.92);
+	color: #374151;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: calc(10px * var(--label-scale, 1));
+	font-weight: 500;
+	line-height: 1.25;
+	letter-spacing: 0.01em;
+	white-space: nowrap;
+	text-align: center;
+	box-shadow: 0 0.1em 0.2em rgba(38, 48, 66, 0.07);
+	transition: opacity 140ms ease;
+}
+
+.llm-label--weight{
+	border-left: 0.18em solid #5b74ea;
+}
+
+.llm-label--processed{
+	border-left: 0.18em solid #63c57a;
+}
+
+.llm-label--minor{
+	opacity: 0;
+}
+
+.llm-label--section{
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: #7b8493;
+	font-size: calc(10px * var(--label-scale, 1));
+	font-weight: 500;
+	letter-spacing: 0.13em;
+	line-height: 1.3;
+	text-align: right;
+	text-transform: uppercase;
+	box-shadow: none;
+}
+
+.llm-label--section-right{
+	text-align: left;
+}
+
+.llm-model-card{
+	position: absolute;
+	top: 18px;
+	left: 50%;
+	z-index: 4;
+	padding: 8px 18px 9px;
+	transform: translateX(-50%);
+	pointer-events: none;
+	border: 1px solid #aebfe3;
+	border-radius: 8px;
+	background: linear-gradient(180deg, rgba(235, 242, 255, 0.94), rgba(218, 231, 253, 0.9));
+	color: #1d3878;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	text-align: center;
+	box-shadow: 0 8px 24px rgba(60, 83, 134, 0.12);
+	opacity: 1;
+	transition: opacity 180ms ease;
+}
+
+.llm-model-card.is-hidden{
+	opacity: 0;
+}
+
+.llm-model-title{
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.2;
+	letter-spacing: -0.01em;
+}
+
+.llm-model-stats{
+	margin-top: 2px;
+	color: #536a9e;
+	font-size: 9px;
+	line-height: 1.5;
+}
+
+.llm-model-stats span{
+	display: block;
+}
+
+.llm-token-letter{
+	color: #174b2b;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: calc(11px * var(--label-scale, 1));
+	font-weight: 700;
+	line-height: 1;
+	text-align: center;
+	pointer-events: none;
+}
+
+/* --- Overlay UI -------------------------------------------------- */
+
+.llm-tooltip{
+	position: absolute;
+	z-index: 6;
+	max-width: 220px;
+	padding: 6px 9px 7px;
+	border-radius: 5px;
+	background: rgba(28, 37, 52, 0.94);
+	color: #f4f6f9;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 11px;
+	line-height: 1.4;
+	opacity: 0;
+	pointer-events: none;
+	transform: translate(10px, 12px);
+	transition: opacity 80ms ease;
+}
+
+.llm-tooltip strong{
+	display: block;
+	font-weight: 600;
+}
+
+.llm-tooltip span{
+	display: block;
+	margin-top: 1px;
+	color: #b9c2d0;
+	font-size: 9px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.llm-tooltip span.llm-tooltip-shape{
+	margin-top: 3px;
+	color: #e2e8f1;
+	font-size: 10px;
+	letter-spacing: 0;
+	line-height: 1.35;
+	text-transform: none;
+}
+
+.llm-tooltip.is-visible{
+	opacity: 1;
+}
+
+.llm-reset{
+	position: absolute;
+	top: 18px;
+	right: 20px;
+	z-index: 5;
+	padding: 7px 12px;
+	border: 1px solid rgba(147, 159, 178, 0.45);
+	border-radius: 5px;
+	background: rgba(250, 251, 253, 0.84);
+	color: #495568;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+	backdrop-filter: blur(5px);
+	-webkit-backdrop-filter: blur(5px);
+}
+
+.llm-reset:hover{
+	border-color: #7f8da3;
+	color: #1f2937;
+}
+
+.llm-reset:focus-visible{
+	outline: 2px solid #5b74ea;
+	outline-offset: 2px;
+}
+
+.llm-legend{
+	position: absolute;
+	bottom: 18px;
+	left: 20px;
+	z-index: 5;
+	display: flex;
+	gap: 14px;
+	align-items: center;
+	color: #687385;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	letter-spacing: 0.02em;
+}
+
+.llm-legend span{
+	display: inline-flex;
+	gap: 5px;
+	align-items: center;
+}
+
+.llm-dot{
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 2px;
+}
+
+.llm-dot--weight{ background: #5b74ea; }
+.llm-dot--processed{ background: #63c57a; }
+
+.llm-credit{
+	position: absolute;
+	bottom: 36px;
+	left: 20px;
+	z-index: 5;
+	color: #9aa3b1;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	line-height: 1.4;
+}
+
+.llm-credit a{
+	color: #7b8493;
+}
+
+.llm-credit a:hover{
+	color: #5b74ea;
+}
+
+.llm-hint-mobile{
+	display: none;
+}
+
+.llm-hint{
+	position: absolute;
+	right: 20px;
+	bottom: 18px;
+	z-index: 5;
+	color: #8b95a5;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	max-width: 52%;
+	font-size: 10px;
+	line-height: 1.4;
+	text-align: right;
+}
+
+.llm-loading{
+	position: absolute;
+	inset: 0;
+	z-index: 10;
+	display: grid;
+	place-items: center;
+	background: #f2f5fa;
+	color: #687385;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 12px;
+	letter-spacing: 0.04em;
+	transition: opacity 320ms ease;
+}
+
+.llm-loading.is-hidden{
+	opacity: 0;
+	pointer-events: none;
+}
+
+.llm-loading.is-error{
+	color: #9f3c3c;
+	letter-spacing: 0;
+}
+
+@media (min-width: 801px) and (max-width: 1300px){
+	.llm-label:not(.llm-label--section):not(.llm-label--key){
+		display: none;
+	}
+}
+
+@media (max-width: 800px){
+	#llm-stage{
+		display: flex;
+		background-size: auto, 18px 18px;
+	}
+
+	.llm-panel{
+		position: absolute;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		z-index: 8;
+		width: min(86vw, 360px);
+		height: 100%;
+		flex: 0 0 auto;
+		box-shadow: 12px 0 30px rgba(38, 50, 72, 0.1);
+	}
+
+	.llm-panel.is-collapsed{
+		width: 48px;
+		flex-basis: 48px;
+		box-shadow: 5px 0 14px rgba(38, 50, 72, 0.08);
+	}
+
+	#llm-viewport{
+		width: 100%;
+	}
+
+	.llm-label{
+		font-size: 8.5px;
+		padding: 1px 4px;
+	}
+
+	.llm-label--section{
+		font-size: 8px;
+		letter-spacing: 0.1em;
+	}
+
+	.llm-label--section-right{
+	text-align: left;
+}
+
+	.llm-model-card{
+		top: 12px;
+		padding: 5px 12px 6px;
+	}
+
+	.llm-model-title{
+		font-size: 14px;
+	}
+
+	.llm-model-stats{
+		font-size: 7px;
+	}
+
+	.llm-hint{
+		right: 12px;
+		bottom: 12px;
+		font-size: 9px;
+	}
+
+	.llm-hint-desktop{
+		display: none;
+	}
+
+	.llm-hint-mobile{
+		display: inline;
+	}
+
+	.llm-label{
+		display: none;
+	}
+
+	.llm-op{
+		display: none;
+	}
+
+	.llm-credit{
+		bottom: 28px;
+		left: 60px;
+		max-width: 58%;
+		font-size: 7.5px;
+		line-height: 1.35;
+	}
+
+	.llm-reset{
+		top: 12px;
+		right: 12px;
+		padding: 6px 9px;
+		font-size: 10px;
+	}
+
+	.llm-legend{
+		bottom: 12px;
+		left: 60px;
+		font-size: 9px;
+	}
+}
