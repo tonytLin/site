@@ -4,7 +4,7 @@
 		<meta charset="utf-8">
 		<title>LLM Visualizer</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
-		<meta name="color-scheme" content="dark">
+		<meta name="color-scheme" content="light dark">
 		<meta name="theme-color" content="#312b2f">
 		<meta name="description" content="An interactive 3D visualization of nano-gpt.">
 		<meta property="og:title" content="LLM Visualizer">
@@ -26,13 +26,17 @@
 			}
 		</script>
 	</head>
-	<body class="llm-page">
+	<body class="llm-page llm-dark">
 		<div id="page_container">
 			<div id="page">
 				<div id="header_container">
 					<header>
 						<nav id="main_nav" aria-label="Main">
                             <a href="/projects/">Tools</a>
+                            <button class="llm-theme-toggle" id="llm-theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode" aria-pressed="true">
+								<span class="llm-theme-toggle-icon" aria-hidden="true">☀</span>
+								<span class="llm-theme-toggle-label">Light</span>
+							</button>
                             <a class="nav_github" href="https://github.com/tonytLin/tonytLin.github.io" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository">
 								<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
 									<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
@@ -45,44 +49,41 @@
 					<main id="main">
 						<h1 class="sr-only">LLM Visualizer</h1>
 						<div id="llm-stage">
-							<aside class="llm-panel" id="llm-panel" aria-label="Architecture input">
+							<aside class="llm-panel" id="llm-panel" aria-label="Inference trace input">
 								<div class="llm-panel-header">
 									<div class="llm-panel-heading">
-										<span class="llm-panel-kicker">Model source</span>
-										<h2 class="llm-panel-title">Architecture</h2>
+										<span class="llm-panel-kicker">Trace source</span>
+										<h2 class="llm-panel-title">Inference trace</h2>
 									</div>
-									<button class="llm-panel-toggle" id="llm-panel-toggle" type="button" aria-expanded="true" aria-controls="llm-panel-body" aria-label="Minimize architecture panel" title="Minimize architecture panel">
+									<button class="llm-panel-toggle" id="llm-panel-toggle" type="button" aria-expanded="true" aria-controls="llm-panel-body" aria-label="Minimize trace panel" title="Minimize trace panel">
 										<span class="llm-panel-toggle-icon" aria-hidden="true">‹</span>
 									</button>
 								</div>
-								<div class="llm-panel-rail" aria-hidden="true">Architecture</div>
+								<div class="llm-panel-rail" aria-hidden="true">Trace</div>
 								<div class="llm-panel-body" id="llm-panel-body">
-									<label class="llm-panel-label" for="llm-spec">Architecture spec</label>
-									<textarea class="llm-panel-textarea" id="llm-spec" spellcheck="false" aria-describedby="llm-panel-note" placeholder="Paste a Hugging Face config.json here…"></textarea>
+									<div class="llm-source-mode" role="group" aria-label="Source mode">
+										<span class="llm-source-mode-label">Mode</span>
+										<button class="llm-source-mode-button is-active" id="llm-mode-trace" type="button" aria-pressed="true">Trace</button>
+										<button class="llm-source-mode-button" id="llm-mode-skeleton" type="button" aria-pressed="false">Skeleton</button>
+									</div>
+									<label class="llm-panel-label" for="llm-trace-input" id="llm-trace-label">Trace JSON or URL</label>
+									<textarea class="llm-panel-textarea" id="llm-trace-input" spellcheck="false" aria-describedby="llm-panel-note" placeholder="Paste a trace JSON object or a URL to a .json trace…"></textarea>
 									<div class="llm-panel-actions">
-										<button class="llm-panel-button" id="llm-visualize" type="button">Visualize</button>
-										<button class="llm-panel-button llm-panel-button--secondary" id="llm-demo" type="button">nano-gpt demo</button>
+										<button class="llm-panel-button" id="llm-render-trace" type="button">Render trace</button>
+										<button class="llm-panel-button llm-panel-button--secondary" id="llm-open-trace" type="button">Open file…</button>
 									</div>
-									<div class="llm-weight-mode" role="group" aria-label="Weight detail">
-										<span class="llm-weight-mode-label">Weight detail</span>
-										<div class="llm-weight-mode-buttons">
-											<button class="llm-weight-mode-button is-active" id="llm-weights-compact" type="button" aria-pressed="true" title="Draw each weight matrix as a single gridded slab">Compact</button>
-											<button class="llm-weight-mode-button" id="llm-weights-expanded" type="button" aria-pressed="false" title="Draw each weight matrix as tiled blocks; very large matrices are capped">Expanded</button>
-										</div>
-									</div>
-									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">nano-gpt demo loaded. Paste a config.json to replace it.</p>
-									<p class="llm-panel-note" id="llm-panel-note">Paste a Hugging Face <code>config.json</code>. Expanded weight grids are capped at 512 displayed cells per matrix; dimensions stay in tooltips.</p>
+									<input type="file" id="llm-trace-file" accept=".json,application/json" hidden>
+									<button class="llm-panel-button llm-panel-button--secondary llm-trace-button" id="llm-load-trace" type="button">Load nano-gpt sample</button>
+									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">Loading nano-gpt trace…</p>
+									<p class="llm-panel-note" id="llm-panel-note">Traces are recorded inference runs: operations, tensor shapes, and values. A config.json alone is not enough; generate traces offline from the model implementation, weights, and tokenizer.</p>
 								</div>
 							</aside>
 							<div id="llm-viewport" class="llm-viewport" aria-label="Interactive 3D visualization of the nano-gpt transformer architecture">
 
 							<div class="llm-loading" id="llm-loading">Loading visualization…</div>
 							<div class="llm-model-card" id="llm-model-card">
-								<div class="llm-model-title">nano-gpt</div>
-								<div class="llm-model-stats">
-									<span>n_params = 85,584</span>
-									<span>2 layers · 2 heads · 16 channels</span>
-								</div>
+								<div class="llm-model-title">Loading…</div>
+								<div class="llm-model-stats"></div>
 							</div>
 							<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
 							<div class="llm-tooltip" id="llm-tooltip" role="status" aria-live="polite"></div>
@@ -92,6 +93,13 @@
 							<div class="llm-legend" aria-label="Colour legend">
 								<span><i class="llm-dot llm-dot--weight"></i>Fixed Weights</span>
 								<span><i class="llm-dot llm-dot--processed"></i>Processing</span>
+							</div>
+							<div class="llm-legend llm-skeleton-legend" aria-label="Skeleton section legend">
+								<span><i class="llm-dot llm-dot--embedding"></i>Embedding</span>
+								<span><i class="llm-dot llm-dot--attention"></i>Attention</span>
+								<span><i class="llm-dot llm-dot--mlp"></i>MLP</span>
+								<span><i class="llm-dot llm-dot--output"></i>Output</span>
+								<span><i class="llm-dot llm-dot--weight"></i>Fixed weights</span>
 							</div>
 							<div class="llm-hint"><span class="llm-hint-desktop">Drag to pan · Middle-drag to rotate · Scroll to zoom</span><span class="llm-hint-mobile">Drag to pan · Pinch to zoom · Tap a tile</span></div>
 							<noscript>

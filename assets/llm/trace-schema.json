@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tonytlin.github.io/assets/llm/trace-schema.json",
+  "title": "LLM Inference Trace",
+  "description": "A normalized, operation-level trace of one LLM inference pass. Tensors are stored either as JSON arrays or as little-endian base64 buffers.",
+  "type": "object",
+  "required": ["schema_version", "format", "model", "tokenizer", "input", "graph", "tensors", "output"],
+  "properties": {
+    "schema_version": { "const": "0.1.0" },
+    "format": { "const": "llm-inference-trace" },
+    "created_at": { "type": "string" },
+    "model": { "$ref": "#/$defs/model" },
+    "tokenizer": { "$ref": "#/$defs/tokenizer" },
+    "input": { "$ref": "#/$defs/input" },
+    "graph": { "$ref": "#/$defs/graph" },
+    "tensors": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/tensor" }
+    },
+    "output": { "type": "object" },
+    "notes": { "type": "object" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "model": {
+      "type": "object",
+      "required": ["id", "name", "architecture", "source", "config", "parameter_count", "precision", "batch_size", "sequence_length"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "architecture": { "type": "string" },
+        "source": {
+          "type": "object",
+          "properties": {
+            "upstream": { "type": "string" },
+            "model_file": { "type": "string" },
+            "license": { "type": "string" },
+            "copyright": { "type": "string" },
+            "reference": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
+        "config": { "type": "object" },
+        "parameter_count": { "type": "integer", "minimum": 0 },
+        "precision": { "type": "string" },
+        "batch_size": { "type": "integer", "minimum": 1 },
+        "sequence_length": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "tokenizer": {
+      "type": "object",
+      "required": ["type", "itos", "stoi"],
+      "properties": {
+        "type": { "type": "string" },
+        "itos": { "type": "array", "items": { "type": "string" } },
+        "stoi": { "type": "object", "additionalProperties": { "type": "integer" } }
+      },
+      "additionalProperties": true
+    },
+    "input": {
+      "type": "object",
+      "required": ["prompt", "tokens", "positions", "batch_size", "sequence_length"],
+      "properties": {
+        "prompt": { "type": "string" },
+        "tokens": { "type": "array", "items": { "type": "integer" } },
+        "positions": { "type": "array", "items": { "type": "integer" } },
+        "batch_size": { "type": "integer", "minimum": 1 },
+        "sequence_length": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "graph": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+      },
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "op", "label", "section", "layer", "inputs", "output", "attrs"],
+      "properties": {
+        "id": { "type": "string" },
+        "op": {
+          "type": "string",
+          "enum": [
+            "embedding_lookup", "add", "layernorm", "linear", "slice",
+            "reshape_heads", "qk_dot", "scale", "causal_mask", "softmax",
+            "weighted_values", "concat_heads", "residual_add", "gelu",
+            "argmax"
+          ]
+        },
+        "label": { "type": "string" },
+        "section": { "type": "string", "enum": ["embedding", "attention", "mlp", "output"] },
+        "layer": { "type": "integer" },
+        "inputs": { "type": "array", "items": { "type": "string" } },
+        "output": { "type": "string" },
+        "attrs": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to", "tensor"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "tensor": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "tensor": {
+      "type": "object",
+      "required": ["id", "shape", "dtype", "role", "encoding", "data"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "shape": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "dtype": { "type": "string", "enum": ["float32", "int32"] },
+        "role": { "type": "string", "enum": ["input", "activation", "parameter", "output"] },
+        "encoding": { "type": "string", "enum": ["array", "base64"] },
+        "data": {
+          "oneOf": [
+            { "type": "array" },
+            { "type": "string" }
+          ]
+        },
+        "stats": {
+          "type": "object",
+          "properties": {
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "mean": { "type": "number" },
+            "std": { "type": "number" }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
