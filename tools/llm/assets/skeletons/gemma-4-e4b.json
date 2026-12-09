@@ -1,0 +1,4782 @@
+{
+  "schema_version": "0.1.0",
+  "format": "llm-dataflow-skeleton",
+  "mode": "structure",
+  "model": {
+    "id": "gemma-4-e4b",
+    "name": "Gemma 4 E4B",
+    "architecture": "gemma4_text",
+    "config": {
+      "hidden_size": 2560,
+      "num_hidden_layers": 42,
+      "num_attention_heads": 8,
+      "num_key_value_heads": 2,
+      "head_dim_sliding": 256,
+      "global_head_dim": 512,
+      "intermediate_size": 10240,
+      "shared_kv_intermediate_size": 12288,
+      "vocab_size": 262144,
+      "sliding_window": 512,
+      "num_kv_shared_layers": 20,
+      "hidden_size_per_layer_input": 256,
+      "final_logit_softcapping": 30.0
+    },
+    "layer_mode": "representative",
+    "layer_labels": {
+      "0": "Sliding attention",
+      "1": "Full attention",
+      "2": "Q-only\nsliding",
+      "3": "Q-only\nfull"
+    },
+    "layer_schedule": [
+      {
+        "layer": 0,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 1,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 2,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 3,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 4,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 5,
+        "attention": "full",
+        "kv": "producer"
+      },
+      {
+        "layer": 6,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 7,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 8,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 9,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 10,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 11,
+        "attention": "full",
+        "kv": "producer"
+      },
+      {
+        "layer": 12,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 13,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 14,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 15,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 16,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 17,
+        "attention": "full",
+        "kv": "producer"
+      },
+      {
+        "layer": 18,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 19,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 20,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 21,
+        "attention": "sliding",
+        "kv": "producer"
+      },
+      {
+        "layer": 22,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 23,
+        "attention": "full",
+        "kv": "shared"
+      },
+      {
+        "layer": 24,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 25,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 26,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 27,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 28,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 29,
+        "attention": "full",
+        "kv": "shared"
+      },
+      {
+        "layer": 30,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 31,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 32,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 33,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 34,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 35,
+        "attention": "full",
+        "kv": "shared"
+      },
+      {
+        "layer": 36,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 37,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 38,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 39,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 40,
+        "attention": "sliding",
+        "kv": "shared"
+      },
+      {
+        "layer": 41,
+        "attention": "full",
+        "kv": "shared"
+      }
+    ],
+    "layer_details": {
+      "0": {
+        "attention": "sliding",
+        "kv": "producer",
+        "engram": false
+      },
+      "1": {
+        "attention": "full",
+        "kv": "producer",
+        "engram": false
+      },
+      "2": {
+        "attention": "sliding",
+        "kv": "shared",
+        "engram": false
+      },
+      "3": {
+        "attention": "full",
+        "kv": "shared",
+        "engram": false
+      }
+    },
+    "layer_map_title": "42-layer forward order",
+    "layer_map_subtitle": "5 sliding + 1 full \u00b7 last 20 Q-only shared KV \u00b7 3D details are representative",
+    "precision": "float32",
+    "batch_size": 1,
+    "sequence_length": 8,
+    "source": {
+      "architecture": "gemma4_text",
+      "note": "Static representative layer skeleton; 42 layers total."
+    }
+  },
+  "input": {
+    "prompt": "",
+    "tokens": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "positions": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "batch_size": 1,
+    "sequence_length": 8
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "embed.lookup",
+        "op": "embedding_lookup",
+        "label": "Token embedding",
+        "section": "embedding",
+        "layer": -1,
+        "inputs": [
+          "input.tokens"
+        ],
+        "output": "embed.output",
+        "attrs": {
+          "weight": "param.model.embed_tokens.weight",
+          "vocab_size": 262144,
+          "embedding_dim": 2560
+        }
+      },
+      {
+        "id": "L0.pre_attn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-attn RMSNorm",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "embed.output"
+        ],
+        "output": "L0.pre_attn",
+        "attrs": {
+          "weight": "param.model.layers.0.input_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.q_proj",
+        "op": "linear",
+        "label": "Q projection",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.pre_attn"
+        ],
+        "output": "L0.q",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.q_proj.weight",
+          "input_features": 2560,
+          "output_features": 2048,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.k_proj",
+        "op": "linear",
+        "label": "K projection",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.pre_attn"
+        ],
+        "output": "L0.k",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.k_proj.weight",
+          "input_features": 2560,
+          "output_features": 512,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.v_proj",
+        "op": "linear",
+        "label": "V projection",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.pre_attn"
+        ],
+        "output": "L0.v",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.v_proj.weight",
+          "input_features": 2560,
+          "output_features": 512,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.q_norm",
+        "op": "rmsnorm",
+        "label": "Q RMSNorm",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.q"
+        ],
+        "output": "L0.q_norm",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.q_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.q_rope_op",
+        "op": "rope",
+        "label": "Q RoPE",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.q_norm"
+        ],
+        "output": "L0.q_rope",
+        "attrs": {
+          "theta": 10000.0,
+          "partial_rotary_factor": 1.0
+        }
+      },
+      {
+        "id": "L0.k_norm",
+        "op": "rmsnorm",
+        "label": "K RMSNorm",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.k"
+        ],
+        "output": "L0.k_norm",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.k_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.v_norm",
+        "op": "rmsnorm",
+        "label": "V RMSNorm",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.v"
+        ],
+        "output": "L0.v_norm",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.v_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.k_rope_op",
+        "op": "rope",
+        "label": "K RoPE",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.k_norm"
+        ],
+        "output": "L0.k_rope",
+        "attrs": {
+          "theta": 10000.0,
+          "partial_rotary_factor": 1.0
+        }
+      },
+      {
+        "id": "L0.q_reshape",
+        "op": "reshape_heads",
+        "label": "Q heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.q_rope"
+        ],
+        "output": "L0.q_heads",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L0.k_reshape",
+        "op": "reshape_heads",
+        "label": "K heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.k_rope"
+        ],
+        "output": "L0.k_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L0.v_reshape",
+        "op": "reshape_heads",
+        "label": "V heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.v_norm"
+        ],
+        "output": "L0.v_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L0.k_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat K heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.k_heads"
+        ],
+        "output": "L0.k_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L0.v_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat V heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.v_heads"
+        ],
+        "output": "L0.v_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L0.qk_dot",
+        "op": "qk_dot",
+        "label": "QK\u1d40",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.q_heads",
+          "L0.k_expanded"
+        ],
+        "output": "L0.scores",
+        "attrs": {
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L0.scale",
+        "op": "scale",
+        "label": "Scale 1/\u221ad",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.scores"
+        ],
+        "output": "L0.scores_scaled",
+        "attrs": {
+          "factor": 0.0625
+        }
+      },
+      {
+        "id": "L0.mask",
+        "op": "causal_mask",
+        "label": "Sliding mask",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.scores_scaled"
+        ],
+        "output": "L0.scores_masked",
+        "attrs": {
+          "sliding_window": 512
+        }
+      },
+      {
+        "id": "L0.softmax",
+        "op": "softmax",
+        "label": "Attention softmax",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.scores_masked"
+        ],
+        "output": "L0.probs",
+        "attrs": {
+          "axis": -1
+        }
+      },
+      {
+        "id": "L0.weighted_values",
+        "op": "weighted_values",
+        "label": "A \u00b7 V",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.probs",
+          "L0.v_expanded"
+        ],
+        "output": "L0.weighted",
+        "attrs": {}
+      },
+      {
+        "id": "L0.concat_heads",
+        "op": "concat_heads",
+        "label": "Concat heads",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.weighted"
+        ],
+        "output": "L0.concat",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L0.o_proj",
+        "op": "linear",
+        "label": "Attn output",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.concat"
+        ],
+        "output": "L0.attn_out",
+        "attrs": {
+          "weight": "param.model.layers.0.self_attn.o_proj.weight",
+          "input_features": 2048,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.post_attn_norm",
+        "op": "rmsnorm",
+        "label": "Post-attn RMSNorm",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.attn_out"
+        ],
+        "output": "L0.post_attn",
+        "attrs": {
+          "weight": "param.model.layers.0.post_attention_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.attn_residual_add",
+        "op": "residual_add",
+        "label": "Attn residual",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "embed.output",
+          "L0.post_attn"
+        ],
+        "output": "L0.attn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L0.ple_inject",
+        "op": "per_layer_embedding",
+        "label": "PLE inject",
+        "section": "attention",
+        "layer": 0,
+        "inputs": [
+          "L0.attn_residual"
+        ],
+        "output": "L0.ple",
+        "attrs": {
+          "per_layer_dim": 256,
+          "num_layers": 42
+        }
+      },
+      {
+        "id": "L0.pre_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.ple"
+        ],
+        "output": "L0.pre_ffn",
+        "attrs": {
+          "weight": "param.model.layers.0.pre_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.gate_proj",
+        "op": "linear",
+        "label": "Gate projection",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.pre_ffn"
+        ],
+        "output": "L0.gate",
+        "attrs": {
+          "weight": "param.model.layers.0.mlp.gate_proj.weight",
+          "input_features": 2560,
+          "output_features": 10240,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.up_proj",
+        "op": "linear",
+        "label": "Up projection",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.pre_ffn"
+        ],
+        "output": "L0.up",
+        "attrs": {
+          "weight": "param.model.layers.0.mlp.up_proj.weight",
+          "input_features": 2560,
+          "output_features": 10240,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.gelu_op",
+        "op": "gelu",
+        "label": "GELU",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.gate"
+        ],
+        "output": "L0.gelu",
+        "attrs": {
+          "approximation": "gelu_pytorch_tanh"
+        }
+      },
+      {
+        "id": "L0.multiply",
+        "op": "multiply",
+        "label": "Gate \u00d7 up",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.gelu",
+          "L0.up"
+        ],
+        "output": "L0.fused",
+        "attrs": {}
+      },
+      {
+        "id": "L0.down_proj",
+        "op": "linear",
+        "label": "Down projection",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.fused"
+        ],
+        "output": "L0.down",
+        "attrs": {
+          "weight": "param.model.layers.0.mlp.down_proj.weight",
+          "input_features": 10240,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.post_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Post-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.down"
+        ],
+        "output": "L0.post_ffn",
+        "attrs": {
+          "weight": "param.model.layers.0.post_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.ffn_residual_add",
+        "op": "residual_add",
+        "label": "FFN residual",
+        "section": "mlp",
+        "layer": 0,
+        "inputs": [
+          "L0.ple",
+          "L0.post_ffn"
+        ],
+        "output": "L0.ffn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L1.input_node",
+        "op": "input",
+        "label": "Full attention residual in",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [],
+        "output": "L1.input",
+        "attrs": {}
+      },
+      {
+        "id": "L1.pre_attn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-attn RMSNorm",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.input"
+        ],
+        "output": "L1.pre_attn",
+        "attrs": {
+          "weight": "param.model.layers.1.input_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.q_proj",
+        "op": "linear",
+        "label": "Q projection",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.pre_attn"
+        ],
+        "output": "L1.q",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.q_proj.weight",
+          "input_features": 2560,
+          "output_features": 4096,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.k_proj",
+        "op": "linear",
+        "label": "K projection",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.pre_attn"
+        ],
+        "output": "L1.k",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.k_proj.weight",
+          "input_features": 2560,
+          "output_features": 1024,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.v_proj",
+        "op": "linear",
+        "label": "V projection",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.pre_attn"
+        ],
+        "output": "L1.v",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.v_proj.weight",
+          "input_features": 2560,
+          "output_features": 1024,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.q_norm",
+        "op": "rmsnorm",
+        "label": "Q RMSNorm",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.q"
+        ],
+        "output": "L1.q_norm",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.q_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.q_rope_op",
+        "op": "rope",
+        "label": "Q RoPE",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.q_norm"
+        ],
+        "output": "L1.q_rope",
+        "attrs": {
+          "theta": 1000000.0,
+          "partial_rotary_factor": 0.25
+        }
+      },
+      {
+        "id": "L1.k_norm",
+        "op": "rmsnorm",
+        "label": "K RMSNorm",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.k"
+        ],
+        "output": "L1.k_norm",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.k_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.v_norm",
+        "op": "rmsnorm",
+        "label": "V RMSNorm",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.v"
+        ],
+        "output": "L1.v_norm",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.v_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.k_rope_op",
+        "op": "rope",
+        "label": "K RoPE",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.k_norm"
+        ],
+        "output": "L1.k_rope",
+        "attrs": {
+          "theta": 1000000.0,
+          "partial_rotary_factor": 0.25
+        }
+      },
+      {
+        "id": "L1.q_reshape",
+        "op": "reshape_heads",
+        "label": "Q heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.q_rope"
+        ],
+        "output": "L1.q_heads",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L1.k_reshape",
+        "op": "reshape_heads",
+        "label": "K heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.k_rope"
+        ],
+        "output": "L1.k_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L1.v_reshape",
+        "op": "reshape_heads",
+        "label": "V heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.v_norm"
+        ],
+        "output": "L1.v_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L1.k_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat K heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.k_heads"
+        ],
+        "output": "L1.k_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L1.v_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat V heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.v_heads"
+        ],
+        "output": "L1.v_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L1.qk_dot",
+        "op": "qk_dot",
+        "label": "QK\u1d40",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.q_heads",
+          "L1.k_expanded"
+        ],
+        "output": "L1.scores",
+        "attrs": {
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L1.scale",
+        "op": "scale",
+        "label": "Scale 1/\u221ad",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.scores"
+        ],
+        "output": "L1.scores_scaled",
+        "attrs": {
+          "factor": 0.044194173824159216
+        }
+      },
+      {
+        "id": "L1.mask",
+        "op": "causal_mask",
+        "label": "Causal mask",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.scores_scaled"
+        ],
+        "output": "L1.scores_masked",
+        "attrs": {
+          "sliding_window": null
+        }
+      },
+      {
+        "id": "L1.softmax",
+        "op": "softmax",
+        "label": "Attention softmax",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.scores_masked"
+        ],
+        "output": "L1.probs",
+        "attrs": {
+          "axis": -1
+        }
+      },
+      {
+        "id": "L1.weighted_values",
+        "op": "weighted_values",
+        "label": "A \u00b7 V",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.probs",
+          "L1.v_expanded"
+        ],
+        "output": "L1.weighted",
+        "attrs": {}
+      },
+      {
+        "id": "L1.concat_heads",
+        "op": "concat_heads",
+        "label": "Concat heads",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.weighted"
+        ],
+        "output": "L1.concat",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L1.o_proj",
+        "op": "linear",
+        "label": "Attn output",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.concat"
+        ],
+        "output": "L1.attn_out",
+        "attrs": {
+          "weight": "param.model.layers.1.self_attn.o_proj.weight",
+          "input_features": 4096,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.post_attn_norm",
+        "op": "rmsnorm",
+        "label": "Post-attn RMSNorm",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.attn_out"
+        ],
+        "output": "L1.post_attn",
+        "attrs": {
+          "weight": "param.model.layers.1.post_attention_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.attn_residual_add",
+        "op": "residual_add",
+        "label": "Attn residual",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.input",
+          "L1.post_attn"
+        ],
+        "output": "L1.attn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L1.ple_inject",
+        "op": "per_layer_embedding",
+        "label": "PLE inject",
+        "section": "attention",
+        "layer": 1,
+        "inputs": [
+          "L1.attn_residual"
+        ],
+        "output": "L1.ple",
+        "attrs": {
+          "per_layer_dim": 256,
+          "num_layers": 42
+        }
+      },
+      {
+        "id": "L1.pre_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.ple"
+        ],
+        "output": "L1.pre_ffn",
+        "attrs": {
+          "weight": "param.model.layers.1.pre_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.gate_proj",
+        "op": "linear",
+        "label": "Gate projection",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.pre_ffn"
+        ],
+        "output": "L1.gate",
+        "attrs": {
+          "weight": "param.model.layers.1.mlp.gate_proj.weight",
+          "input_features": 2560,
+          "output_features": 10240,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.up_proj",
+        "op": "linear",
+        "label": "Up projection",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.pre_ffn"
+        ],
+        "output": "L1.up",
+        "attrs": {
+          "weight": "param.model.layers.1.mlp.up_proj.weight",
+          "input_features": 2560,
+          "output_features": 10240,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.gelu_op",
+        "op": "gelu",
+        "label": "GELU",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.gate"
+        ],
+        "output": "L1.gelu",
+        "attrs": {
+          "approximation": "gelu_pytorch_tanh"
+        }
+      },
+      {
+        "id": "L1.multiply",
+        "op": "multiply",
+        "label": "Gate \u00d7 up",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.gelu",
+          "L1.up"
+        ],
+        "output": "L1.fused",
+        "attrs": {}
+      },
+      {
+        "id": "L1.down_proj",
+        "op": "linear",
+        "label": "Down projection",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.fused"
+        ],
+        "output": "L1.down",
+        "attrs": {
+          "weight": "param.model.layers.1.mlp.down_proj.weight",
+          "input_features": 10240,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L1.post_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Post-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.down"
+        ],
+        "output": "L1.post_ffn",
+        "attrs": {
+          "weight": "param.model.layers.1.post_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L1.ffn_residual_add",
+        "op": "residual_add",
+        "label": "FFN residual",
+        "section": "mlp",
+        "layer": 1,
+        "inputs": [
+          "L1.ple",
+          "L1.post_ffn"
+        ],
+        "output": "L1.ffn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L2.input_node",
+        "op": "input",
+        "label": "Shared sliding \u00b7 Q-only residual in",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [],
+        "output": "L2.input",
+        "attrs": {}
+      },
+      {
+        "id": "L2.pre_attn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-attn RMSNorm",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.input"
+        ],
+        "output": "L2.pre_attn",
+        "attrs": {
+          "weight": "param.model.layers.2.input_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L2.q_proj",
+        "op": "linear",
+        "label": "Q projection",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.pre_attn"
+        ],
+        "output": "L2.q",
+        "attrs": {
+          "weight": "param.model.layers.2.self_attn.q_proj.weight",
+          "input_features": 2560,
+          "output_features": 2048,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L2.k_read",
+        "op": "cache_read",
+        "label": "Shared K",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [],
+        "output": "L2.k_cache",
+        "attrs": {
+          "heads": 2,
+          "head_axis": 1,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.v_read",
+        "op": "cache_read",
+        "label": "Shared V",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [],
+        "output": "L2.v_cache",
+        "attrs": {
+          "heads": 2,
+          "head_axis": 1,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.q_norm",
+        "op": "rmsnorm",
+        "label": "Q RMSNorm",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.q"
+        ],
+        "output": "L2.q_norm",
+        "attrs": {
+          "weight": "param.model.layers.2.self_attn.q_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L2.q_rope_op",
+        "op": "rope",
+        "label": "Q RoPE",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.q_norm"
+        ],
+        "output": "L2.q_rope",
+        "attrs": {
+          "theta": 10000.0,
+          "partial_rotary_factor": 1.0
+        }
+      },
+      {
+        "id": "L2.q_reshape",
+        "op": "reshape_heads",
+        "label": "Q heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.q_rope"
+        ],
+        "output": "L2.q_heads",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.k_reshape",
+        "op": "reshape_heads",
+        "label": "K heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.k_cache"
+        ],
+        "output": "L2.k_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.v_reshape",
+        "op": "reshape_heads",
+        "label": "V heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.v_cache"
+        ],
+        "output": "L2.v_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.k_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat K heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.k_heads"
+        ],
+        "output": "L2.k_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L2.v_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat V heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.v_heads"
+        ],
+        "output": "L2.v_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L2.qk_dot",
+        "op": "qk_dot",
+        "label": "QK\u1d40",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.q_heads",
+          "L2.k_expanded"
+        ],
+        "output": "L2.scores",
+        "attrs": {
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.scale",
+        "op": "scale",
+        "label": "Scale 1/\u221ad",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.scores"
+        ],
+        "output": "L2.scores_scaled",
+        "attrs": {
+          "factor": 0.0625
+        }
+      },
+      {
+        "id": "L2.mask",
+        "op": "causal_mask",
+        "label": "Sliding mask",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.scores_scaled"
+        ],
+        "output": "L2.scores_masked",
+        "attrs": {
+          "sliding_window": 512
+        }
+      },
+      {
+        "id": "L2.softmax",
+        "op": "softmax",
+        "label": "Attention softmax",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.scores_masked"
+        ],
+        "output": "L2.probs",
+        "attrs": {
+          "axis": -1
+        }
+      },
+      {
+        "id": "L2.weighted_values",
+        "op": "weighted_values",
+        "label": "A \u00b7 V",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.probs",
+          "L2.v_expanded"
+        ],
+        "output": "L2.weighted",
+        "attrs": {}
+      },
+      {
+        "id": "L2.concat_heads",
+        "op": "concat_heads",
+        "label": "Concat heads",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.weighted"
+        ],
+        "output": "L2.concat",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 256
+        }
+      },
+      {
+        "id": "L2.o_proj",
+        "op": "linear",
+        "label": "Attn output",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.concat"
+        ],
+        "output": "L2.attn_out",
+        "attrs": {
+          "weight": "param.model.layers.2.self_attn.o_proj.weight",
+          "input_features": 2048,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L2.post_attn_norm",
+        "op": "rmsnorm",
+        "label": "Post-attn RMSNorm",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.attn_out"
+        ],
+        "output": "L2.post_attn",
+        "attrs": {
+          "weight": "param.model.layers.2.post_attention_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L2.attn_residual_add",
+        "op": "residual_add",
+        "label": "Attn residual",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.input",
+          "L2.post_attn"
+        ],
+        "output": "L2.attn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L2.ple_inject",
+        "op": "per_layer_embedding",
+        "label": "PLE inject",
+        "section": "attention",
+        "layer": 2,
+        "inputs": [
+          "L2.attn_residual"
+        ],
+        "output": "L2.ple",
+        "attrs": {
+          "per_layer_dim": 256,
+          "num_layers": 42
+        }
+      },
+      {
+        "id": "L2.pre_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.ple"
+        ],
+        "output": "L2.pre_ffn",
+        "attrs": {
+          "weight": "param.model.layers.2.pre_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L2.gate_proj",
+        "op": "linear",
+        "label": "Gate projection",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.pre_ffn"
+        ],
+        "output": "L2.gate",
+        "attrs": {
+          "weight": "param.model.layers.2.mlp.gate_proj.weight",
+          "input_features": 2560,
+          "output_features": 12288,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L2.up_proj",
+        "op": "linear",
+        "label": "Up projection",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.pre_ffn"
+        ],
+        "output": "L2.up",
+        "attrs": {
+          "weight": "param.model.layers.2.mlp.up_proj.weight",
+          "input_features": 2560,
+          "output_features": 12288,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L2.gelu_op",
+        "op": "gelu",
+        "label": "GELU",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.gate"
+        ],
+        "output": "L2.gelu",
+        "attrs": {
+          "approximation": "gelu_pytorch_tanh"
+        }
+      },
+      {
+        "id": "L2.multiply",
+        "op": "multiply",
+        "label": "Gate \u00d7 up",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.gelu",
+          "L2.up"
+        ],
+        "output": "L2.fused",
+        "attrs": {}
+      },
+      {
+        "id": "L2.down_proj",
+        "op": "linear",
+        "label": "Down projection",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.fused"
+        ],
+        "output": "L2.down",
+        "attrs": {
+          "weight": "param.model.layers.2.mlp.down_proj.weight",
+          "input_features": 12288,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L2.post_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Post-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.down"
+        ],
+        "output": "L2.post_ffn",
+        "attrs": {
+          "weight": "param.model.layers.2.post_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L2.ffn_residual_add",
+        "op": "residual_add",
+        "label": "FFN residual",
+        "section": "mlp",
+        "layer": 2,
+        "inputs": [
+          "L2.ple",
+          "L2.post_ffn"
+        ],
+        "output": "L2.ffn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L3.input_node",
+        "op": "input",
+        "label": "Shared full \u00b7 Q-only residual in",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [],
+        "output": "L3.input",
+        "attrs": {}
+      },
+      {
+        "id": "L3.pre_attn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-attn RMSNorm",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.input"
+        ],
+        "output": "L3.pre_attn",
+        "attrs": {
+          "weight": "param.model.layers.3.input_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L3.q_proj",
+        "op": "linear",
+        "label": "Q projection",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.pre_attn"
+        ],
+        "output": "L3.q",
+        "attrs": {
+          "weight": "param.model.layers.3.self_attn.q_proj.weight",
+          "input_features": 2560,
+          "output_features": 4096,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L3.k_read",
+        "op": "cache_read",
+        "label": "Shared K",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [],
+        "output": "L3.k_cache",
+        "attrs": {
+          "heads": 2,
+          "head_axis": 1,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.v_read",
+        "op": "cache_read",
+        "label": "Shared V",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [],
+        "output": "L3.v_cache",
+        "attrs": {
+          "heads": 2,
+          "head_axis": 1,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.q_norm",
+        "op": "rmsnorm",
+        "label": "Q RMSNorm",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.q"
+        ],
+        "output": "L3.q_norm",
+        "attrs": {
+          "weight": "param.model.layers.3.self_attn.q_norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L3.q_rope_op",
+        "op": "rope",
+        "label": "Q RoPE",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.q_norm"
+        ],
+        "output": "L3.q_rope",
+        "attrs": {
+          "theta": 1000000.0,
+          "partial_rotary_factor": 0.25
+        }
+      },
+      {
+        "id": "L3.q_reshape",
+        "op": "reshape_heads",
+        "label": "Q heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.q_rope"
+        ],
+        "output": "L3.q_heads",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.k_reshape",
+        "op": "reshape_heads",
+        "label": "K heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.k_cache"
+        ],
+        "output": "L3.k_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.v_reshape",
+        "op": "reshape_heads",
+        "label": "V heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.v_cache"
+        ],
+        "output": "L3.v_heads",
+        "attrs": {
+          "heads": 2,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.k_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat K heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.k_heads"
+        ],
+        "output": "L3.k_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L3.v_repeat",
+        "op": "repeat_kv",
+        "label": "Repeat V heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.v_heads"
+        ],
+        "output": "L3.v_expanded",
+        "attrs": {
+          "groups": 4
+        }
+      },
+      {
+        "id": "L3.qk_dot",
+        "op": "qk_dot",
+        "label": "QK\u1d40",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.q_heads",
+          "L3.k_expanded"
+        ],
+        "output": "L3.scores",
+        "attrs": {
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.scale",
+        "op": "scale",
+        "label": "Scale 1/\u221ad",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.scores"
+        ],
+        "output": "L3.scores_scaled",
+        "attrs": {
+          "factor": 0.044194173824159216
+        }
+      },
+      {
+        "id": "L3.mask",
+        "op": "causal_mask",
+        "label": "Causal mask",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.scores_scaled"
+        ],
+        "output": "L3.scores_masked",
+        "attrs": {
+          "sliding_window": null
+        }
+      },
+      {
+        "id": "L3.softmax",
+        "op": "softmax",
+        "label": "Attention softmax",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.scores_masked"
+        ],
+        "output": "L3.probs",
+        "attrs": {
+          "axis": -1
+        }
+      },
+      {
+        "id": "L3.weighted_values",
+        "op": "weighted_values",
+        "label": "A \u00b7 V",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.probs",
+          "L3.v_expanded"
+        ],
+        "output": "L3.weighted",
+        "attrs": {}
+      },
+      {
+        "id": "L3.concat_heads",
+        "op": "concat_heads",
+        "label": "Concat heads",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.weighted"
+        ],
+        "output": "L3.concat",
+        "attrs": {
+          "heads": 8,
+          "head_dim": 512
+        }
+      },
+      {
+        "id": "L3.o_proj",
+        "op": "linear",
+        "label": "Attn output",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.concat"
+        ],
+        "output": "L3.attn_out",
+        "attrs": {
+          "weight": "param.model.layers.3.self_attn.o_proj.weight",
+          "input_features": 4096,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L3.post_attn_norm",
+        "op": "rmsnorm",
+        "label": "Post-attn RMSNorm",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.attn_out"
+        ],
+        "output": "L3.post_attn",
+        "attrs": {
+          "weight": "param.model.layers.3.post_attention_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L3.attn_residual_add",
+        "op": "residual_add",
+        "label": "Attn residual",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.input",
+          "L3.post_attn"
+        ],
+        "output": "L3.attn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "L3.ple_inject",
+        "op": "per_layer_embedding",
+        "label": "PLE inject",
+        "section": "attention",
+        "layer": 3,
+        "inputs": [
+          "L3.attn_residual"
+        ],
+        "output": "L3.ple",
+        "attrs": {
+          "per_layer_dim": 256,
+          "num_layers": 42
+        }
+      },
+      {
+        "id": "L3.pre_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Pre-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.ple"
+        ],
+        "output": "L3.pre_ffn",
+        "attrs": {
+          "weight": "param.model.layers.3.pre_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L3.gate_proj",
+        "op": "linear",
+        "label": "Gate projection",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.pre_ffn"
+        ],
+        "output": "L3.gate",
+        "attrs": {
+          "weight": "param.model.layers.3.mlp.gate_proj.weight",
+          "input_features": 2560,
+          "output_features": 12288,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L3.up_proj",
+        "op": "linear",
+        "label": "Up projection",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.pre_ffn"
+        ],
+        "output": "L3.up",
+        "attrs": {
+          "weight": "param.model.layers.3.mlp.up_proj.weight",
+          "input_features": 2560,
+          "output_features": 12288,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L3.gelu_op",
+        "op": "gelu",
+        "label": "GELU",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.gate"
+        ],
+        "output": "L3.gelu",
+        "attrs": {
+          "approximation": "gelu_pytorch_tanh"
+        }
+      },
+      {
+        "id": "L3.multiply",
+        "op": "multiply",
+        "label": "Gate \u00d7 up",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.gelu",
+          "L3.up"
+        ],
+        "output": "L3.fused",
+        "attrs": {}
+      },
+      {
+        "id": "L3.down_proj",
+        "op": "linear",
+        "label": "Down projection",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.fused"
+        ],
+        "output": "L3.down",
+        "attrs": {
+          "weight": "param.model.layers.3.mlp.down_proj.weight",
+          "input_features": 12288,
+          "output_features": 2560,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L3.post_ffn_norm",
+        "op": "rmsnorm",
+        "label": "Post-FFN RMSNorm",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.down"
+        ],
+        "output": "L3.post_ffn",
+        "attrs": {
+          "weight": "param.model.layers.3.post_feedforward_layernorm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L3.ffn_residual_add",
+        "op": "residual_add",
+        "label": "FFN residual",
+        "section": "mlp",
+        "layer": 3,
+        "inputs": [
+          "L3.ple",
+          "L3.post_ffn"
+        ],
+        "output": "L3.ffn_residual",
+        "attrs": {}
+      },
+      {
+        "id": "final.norm",
+        "op": "rmsnorm",
+        "label": "Final RMSNorm",
+        "section": "output",
+        "layer": -1,
+        "inputs": [
+          "L3.ffn_residual"
+        ],
+        "output": "final.norm.out",
+        "attrs": {
+          "weight": "param.model.norm.weight",
+          "epsilon": 1e-06,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "final.lm_head",
+        "op": "linear",
+        "label": "LM head",
+        "section": "output",
+        "layer": -1,
+        "inputs": [
+          "final.norm.out"
+        ],
+        "output": "final.logits",
+        "attrs": {
+          "weight": "param.lm_head.weight",
+          "input_features": 2560,
+          "output_features": 262144,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "final.softcap",
+        "op": "softcap",
+        "label": "Logit softcap",
+        "section": "output",
+        "layer": -1,
+        "inputs": [
+          "final.logits"
+        ],
+        "output": "final.logits_capped",
+        "attrs": {
+          "softcap": 30.0,
+          "formula": "tanh(x / 30) * 30"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "embed.lookup",
+        "to": "L0.pre_attn_norm",
+        "tensor": "embed.output"
+      },
+      {
+        "from": "L0.pre_attn_norm",
+        "to": "L0.q_proj",
+        "tensor": "L0.pre_attn"
+      },
+      {
+        "from": "L0.pre_attn_norm",
+        "to": "L0.k_proj",
+        "tensor": "L0.pre_attn"
+      },
+      {
+        "from": "L0.pre_attn_norm",
+        "to": "L0.v_proj",
+        "tensor": "L0.pre_attn"
+      },
+      {
+        "from": "L0.q_proj",
+        "to": "L0.q_norm",
+        "tensor": "L0.q"
+      },
+      {
+        "from": "L0.q_norm",
+        "to": "L0.q_rope_op",
+        "tensor": "L0.q_norm"
+      },
+      {
+        "from": "L0.k_proj",
+        "to": "L0.k_norm",
+        "tensor": "L0.k"
+      },
+      {
+        "from": "L0.v_proj",
+        "to": "L0.v_norm",
+        "tensor": "L0.v"
+      },
+      {
+        "from": "L0.k_norm",
+        "to": "L0.k_rope_op",
+        "tensor": "L0.k_norm"
+      },
+      {
+        "from": "L0.q_rope_op",
+        "to": "L0.q_reshape",
+        "tensor": "L0.q_rope"
+      },
+      {
+        "from": "L0.k_rope_op",
+        "to": "L0.k_reshape",
+        "tensor": "L0.k_rope"
+      },
+      {
+        "from": "L0.v_norm",
+        "to": "L0.v_reshape",
+        "tensor": "L0.v_norm"
+      },
+      {
+        "from": "L0.k_reshape",
+        "to": "L0.k_repeat",
+        "tensor": "L0.k_heads"
+      },
+      {
+        "from": "L0.v_reshape",
+        "to": "L0.v_repeat",
+        "tensor": "L0.v_heads"
+      },
+      {
+        "from": "L0.q_reshape",
+        "to": "L0.qk_dot",
+        "tensor": "L0.q_heads"
+      },
+      {
+        "from": "L0.k_repeat",
+        "to": "L0.qk_dot",
+        "tensor": "L0.k_expanded"
+      },
+      {
+        "from": "L0.qk_dot",
+        "to": "L0.scale",
+        "tensor": "L0.scores"
+      },
+      {
+        "from": "L0.scale",
+        "to": "L0.mask",
+        "tensor": "L0.scores_scaled"
+      },
+      {
+        "from": "L0.mask",
+        "to": "L0.softmax",
+        "tensor": "L0.scores_masked"
+      },
+      {
+        "from": "L0.softmax",
+        "to": "L0.weighted_values",
+        "tensor": "L0.probs"
+      },
+      {
+        "from": "L0.v_repeat",
+        "to": "L0.weighted_values",
+        "tensor": "L0.v_expanded"
+      },
+      {
+        "from": "L0.weighted_values",
+        "to": "L0.concat_heads",
+        "tensor": "L0.weighted"
+      },
+      {
+        "from": "L0.concat_heads",
+        "to": "L0.o_proj",
+        "tensor": "L0.concat"
+      },
+      {
+        "from": "L0.o_proj",
+        "to": "L0.post_attn_norm",
+        "tensor": "L0.attn_out"
+      },
+      {
+        "from": "embed.lookup",
+        "to": "L0.attn_residual_add",
+        "tensor": "embed.output"
+      },
+      {
+        "from": "L0.post_attn_norm",
+        "to": "L0.attn_residual_add",
+        "tensor": "L0.post_attn"
+      },
+      {
+        "from": "L0.attn_residual_add",
+        "to": "L0.ple_inject",
+        "tensor": "L0.attn_residual"
+      },
+      {
+        "from": "L0.ple_inject",
+        "to": "L0.pre_ffn_norm",
+        "tensor": "L0.ple"
+      },
+      {
+        "from": "L0.pre_ffn_norm",
+        "to": "L0.gate_proj",
+        "tensor": "L0.pre_ffn"
+      },
+      {
+        "from": "L0.pre_ffn_norm",
+        "to": "L0.up_proj",
+        "tensor": "L0.pre_ffn"
+      },
+      {
+        "from": "L0.gate_proj",
+        "to": "L0.gelu_op",
+        "tensor": "L0.gate"
+      },
+      {
+        "from": "L0.gelu_op",
+        "to": "L0.multiply",
+        "tensor": "L0.gelu"
+      },
+      {
+        "from": "L0.up_proj",
+        "to": "L0.multiply",
+        "tensor": "L0.up"
+      },
+      {
+        "from": "L0.multiply",
+        "to": "L0.down_proj",
+        "tensor": "L0.fused"
+      },
+      {
+        "from": "L0.down_proj",
+        "to": "L0.post_ffn_norm",
+        "tensor": "L0.down"
+      },
+      {
+        "from": "L0.ple_inject",
+        "to": "L0.ffn_residual_add",
+        "tensor": "L0.ple"
+      },
+      {
+        "from": "L0.post_ffn_norm",
+        "to": "L0.ffn_residual_add",
+        "tensor": "L0.post_ffn"
+      },
+      {
+        "from": "L1.input_node",
+        "to": "L1.pre_attn_norm",
+        "tensor": "L1.input"
+      },
+      {
+        "from": "L1.pre_attn_norm",
+        "to": "L1.q_proj",
+        "tensor": "L1.pre_attn"
+      },
+      {
+        "from": "L1.pre_attn_norm",
+        "to": "L1.k_proj",
+        "tensor": "L1.pre_attn"
+      },
+      {
+        "from": "L1.pre_attn_norm",
+        "to": "L1.v_proj",
+        "tensor": "L1.pre_attn"
+      },
+      {
+        "from": "L1.q_proj",
+        "to": "L1.q_norm",
+        "tensor": "L1.q"
+      },
+      {
+        "from": "L1.q_norm",
+        "to": "L1.q_rope_op",
+        "tensor": "L1.q_norm"
+      },
+      {
+        "from": "L1.k_proj",
+        "to": "L1.k_norm",
+        "tensor": "L1.k"
+      },
+      {
+        "from": "L1.v_proj",
+        "to": "L1.v_norm",
+        "tensor": "L1.v"
+      },
+      {
+        "from": "L1.k_norm",
+        "to": "L1.k_rope_op",
+        "tensor": "L1.k_norm"
+      },
+      {
+        "from": "L1.q_rope_op",
+        "to": "L1.q_reshape",
+        "tensor": "L1.q_rope"
+      },
+      {
+        "from": "L1.k_rope_op",
+        "to": "L1.k_reshape",
+        "tensor": "L1.k_rope"
+      },
+      {
+        "from": "L1.v_norm",
+        "to": "L1.v_reshape",
+        "tensor": "L1.v_norm"
+      },
+      {
+        "from": "L1.k_reshape",
+        "to": "L1.k_repeat",
+        "tensor": "L1.k_heads"
+      },
+      {
+        "from": "L1.v_reshape",
+        "to": "L1.v_repeat",
+        "tensor": "L1.v_heads"
+      },
+      {
+        "from": "L1.q_reshape",
+        "to": "L1.qk_dot",
+        "tensor": "L1.q_heads"
+      },
+      {
+        "from": "L1.k_repeat",
+        "to": "L1.qk_dot",
+        "tensor": "L1.k_expanded"
+      },
+      {
+        "from": "L1.qk_dot",
+        "to": "L1.scale",
+        "tensor": "L1.scores"
+      },
+      {
+        "from": "L1.scale",
+        "to": "L1.mask",
+        "tensor": "L1.scores_scaled"
+      },
+      {
+        "from": "L1.mask",
+        "to": "L1.softmax",
+        "tensor": "L1.scores_masked"
+      },
+      {
+        "from": "L1.softmax",
+        "to": "L1.weighted_values",
+        "tensor": "L1.probs"
+      },
+      {
+        "from": "L1.v_repeat",
+        "to": "L1.weighted_values",
+        "tensor": "L1.v_expanded"
+      },
+      {
+        "from": "L1.weighted_values",
+        "to": "L1.concat_heads",
+        "tensor": "L1.weighted"
+      },
+      {
+        "from": "L1.concat_heads",
+        "to": "L1.o_proj",
+        "tensor": "L1.concat"
+      },
+      {
+        "from": "L1.o_proj",
+        "to": "L1.post_attn_norm",
+        "tensor": "L1.attn_out"
+      },
+      {
+        "from": "L1.input_node",
+        "to": "L1.attn_residual_add",
+        "tensor": "L1.input"
+      },
+      {
+        "from": "L1.post_attn_norm",
+        "to": "L1.attn_residual_add",
+        "tensor": "L1.post_attn"
+      },
+      {
+        "from": "L1.attn_residual_add",
+        "to": "L1.ple_inject",
+        "tensor": "L1.attn_residual"
+      },
+      {
+        "from": "L1.ple_inject",
+        "to": "L1.pre_ffn_norm",
+        "tensor": "L1.ple"
+      },
+      {
+        "from": "L1.pre_ffn_norm",
+        "to": "L1.gate_proj",
+        "tensor": "L1.pre_ffn"
+      },
+      {
+        "from": "L1.pre_ffn_norm",
+        "to": "L1.up_proj",
+        "tensor": "L1.pre_ffn"
+      },
+      {
+        "from": "L1.gate_proj",
+        "to": "L1.gelu_op",
+        "tensor": "L1.gate"
+      },
+      {
+        "from": "L1.gelu_op",
+        "to": "L1.multiply",
+        "tensor": "L1.gelu"
+      },
+      {
+        "from": "L1.up_proj",
+        "to": "L1.multiply",
+        "tensor": "L1.up"
+      },
+      {
+        "from": "L1.multiply",
+        "to": "L1.down_proj",
+        "tensor": "L1.fused"
+      },
+      {
+        "from": "L1.down_proj",
+        "to": "L1.post_ffn_norm",
+        "tensor": "L1.down"
+      },
+      {
+        "from": "L1.ple_inject",
+        "to": "L1.ffn_residual_add",
+        "tensor": "L1.ple"
+      },
+      {
+        "from": "L1.post_ffn_norm",
+        "to": "L1.ffn_residual_add",
+        "tensor": "L1.post_ffn"
+      },
+      {
+        "from": "L2.input_node",
+        "to": "L2.pre_attn_norm",
+        "tensor": "L2.input"
+      },
+      {
+        "from": "L2.pre_attn_norm",
+        "to": "L2.q_proj",
+        "tensor": "L2.pre_attn"
+      },
+      {
+        "from": "L2.q_proj",
+        "to": "L2.q_norm",
+        "tensor": "L2.q"
+      },
+      {
+        "from": "L2.q_norm",
+        "to": "L2.q_rope_op",
+        "tensor": "L2.q_norm"
+      },
+      {
+        "from": "L2.q_rope_op",
+        "to": "L2.q_reshape",
+        "tensor": "L2.q_rope"
+      },
+      {
+        "from": "L2.k_read",
+        "to": "L2.k_reshape",
+        "tensor": "L2.k_cache"
+      },
+      {
+        "from": "L2.v_read",
+        "to": "L2.v_reshape",
+        "tensor": "L2.v_cache"
+      },
+      {
+        "from": "L2.k_reshape",
+        "to": "L2.k_repeat",
+        "tensor": "L2.k_heads"
+      },
+      {
+        "from": "L2.v_reshape",
+        "to": "L2.v_repeat",
+        "tensor": "L2.v_heads"
+      },
+      {
+        "from": "L2.q_reshape",
+        "to": "L2.qk_dot",
+        "tensor": "L2.q_heads"
+      },
+      {
+        "from": "L2.k_repeat",
+        "to": "L2.qk_dot",
+        "tensor": "L2.k_expanded"
+      },
+      {
+        "from": "L2.qk_dot",
+        "to": "L2.scale",
+        "tensor": "L2.scores"
+      },
+      {
+        "from": "L2.scale",
+        "to": "L2.mask",
+        "tensor": "L2.scores_scaled"
+      },
+      {
+        "from": "L2.mask",
+        "to": "L2.softmax",
+        "tensor": "L2.scores_masked"
+      },
+      {
+        "from": "L2.softmax",
+        "to": "L2.weighted_values",
+        "tensor": "L2.probs"
+      },
+      {
+        "from": "L2.v_repeat",
+        "to": "L2.weighted_values",
+        "tensor": "L2.v_expanded"
+      },
+      {
+        "from": "L2.weighted_values",
+        "to": "L2.concat_heads",
+        "tensor": "L2.weighted"
+      },
+      {
+        "from": "L2.concat_heads",
+        "to": "L2.o_proj",
+        "tensor": "L2.concat"
+      },
+      {
+        "from": "L2.o_proj",
+        "to": "L2.post_attn_norm",
+        "tensor": "L2.attn_out"
+      },
+      {
+        "from": "L2.input_node",
+        "to": "L2.attn_residual_add",
+        "tensor": "L2.input"
+      },
+      {
+        "from": "L2.post_attn_norm",
+        "to": "L2.attn_residual_add",
+        "tensor": "L2.post_attn"
+      },
+      {
+        "from": "L2.attn_residual_add",
+        "to": "L2.ple_inject",
+        "tensor": "L2.attn_residual"
+      },
+      {
+        "from": "L2.ple_inject",
+        "to": "L2.pre_ffn_norm",
+        "tensor": "L2.ple"
+      },
+      {
+        "from": "L2.pre_ffn_norm",
+        "to": "L2.gate_proj",
+        "tensor": "L2.pre_ffn"
+      },
+      {
+        "from": "L2.pre_ffn_norm",
+        "to": "L2.up_proj",
+        "tensor": "L2.pre_ffn"
+      },
+      {
+        "from": "L2.gate_proj",
+        "to": "L2.gelu_op",
+        "tensor": "L2.gate"
+      },
+      {
+        "from": "L2.gelu_op",
+        "to": "L2.multiply",
+        "tensor": "L2.gelu"
+      },
+      {
+        "from": "L2.up_proj",
+        "to": "L2.multiply",
+        "tensor": "L2.up"
+      },
+      {
+        "from": "L2.multiply",
+        "to": "L2.down_proj",
+        "tensor": "L2.fused"
+      },
+      {
+        "from": "L2.down_proj",
+        "to": "L2.post_ffn_norm",
+        "tensor": "L2.down"
+      },
+      {
+        "from": "L2.ple_inject",
+        "to": "L2.ffn_residual_add",
+        "tensor": "L2.ple"
+      },
+      {
+        "from": "L2.post_ffn_norm",
+        "to": "L2.ffn_residual_add",
+        "tensor": "L2.post_ffn"
+      },
+      {
+        "from": "L3.input_node",
+        "to": "L3.pre_attn_norm",
+        "tensor": "L3.input"
+      },
+      {
+        "from": "L3.pre_attn_norm",
+        "to": "L3.q_proj",
+        "tensor": "L3.pre_attn"
+      },
+      {
+        "from": "L3.q_proj",
+        "to": "L3.q_norm",
+        "tensor": "L3.q"
+      },
+      {
+        "from": "L3.q_norm",
+        "to": "L3.q_rope_op",
+        "tensor": "L3.q_norm"
+      },
+      {
+        "from": "L3.q_rope_op",
+        "to": "L3.q_reshape",
+        "tensor": "L3.q_rope"
+      },
+      {
+        "from": "L3.k_read",
+        "to": "L3.k_reshape",
+        "tensor": "L3.k_cache"
+      },
+      {
+        "from": "L3.v_read",
+        "to": "L3.v_reshape",
+        "tensor": "L3.v_cache"
+      },
+      {
+        "from": "L3.k_reshape",
+        "to": "L3.k_repeat",
+        "tensor": "L3.k_heads"
+      },
+      {
+        "from": "L3.v_reshape",
+        "to": "L3.v_repeat",
+        "tensor": "L3.v_heads"
+      },
+      {
+        "from": "L3.q_reshape",
+        "to": "L3.qk_dot",
+        "tensor": "L3.q_heads"
+      },
+      {
+        "from": "L3.k_repeat",
+        "to": "L3.qk_dot",
+        "tensor": "L3.k_expanded"
+      },
+      {
+        "from": "L3.qk_dot",
+        "to": "L3.scale",
+        "tensor": "L3.scores"
+      },
+      {
+        "from": "L3.scale",
+        "to": "L3.mask",
+        "tensor": "L3.scores_scaled"
+      },
+      {
+        "from": "L3.mask",
+        "to": "L3.softmax",
+        "tensor": "L3.scores_masked"
+      },
+      {
+        "from": "L3.softmax",
+        "to": "L3.weighted_values",
+        "tensor": "L3.probs"
+      },
+      {
+        "from": "L3.v_repeat",
+        "to": "L3.weighted_values",
+        "tensor": "L3.v_expanded"
+      },
+      {
+        "from": "L3.weighted_values",
+        "to": "L3.concat_heads",
+        "tensor": "L3.weighted"
+      },
+      {
+        "from": "L3.concat_heads",
+        "to": "L3.o_proj",
+        "tensor": "L3.concat"
+      },
+      {
+        "from": "L3.o_proj",
+        "to": "L3.post_attn_norm",
+        "tensor": "L3.attn_out"
+      },
+      {
+        "from": "L3.input_node",
+        "to": "L3.attn_residual_add",
+        "tensor": "L3.input"
+      },
+      {
+        "from": "L3.post_attn_norm",
+        "to": "L3.attn_residual_add",
+        "tensor": "L3.post_attn"
+      },
+      {
+        "from": "L3.attn_residual_add",
+        "to": "L3.ple_inject",
+        "tensor": "L3.attn_residual"
+      },
+      {
+        "from": "L3.ple_inject",
+        "to": "L3.pre_ffn_norm",
+        "tensor": "L3.ple"
+      },
+      {
+        "from": "L3.pre_ffn_norm",
+        "to": "L3.gate_proj",
+        "tensor": "L3.pre_ffn"
+      },
+      {
+        "from": "L3.pre_ffn_norm",
+        "to": "L3.up_proj",
+        "tensor": "L3.pre_ffn"
+      },
+      {
+        "from": "L3.gate_proj",
+        "to": "L3.gelu_op",
+        "tensor": "L3.gate"
+      },
+      {
+        "from": "L3.gelu_op",
+        "to": "L3.multiply",
+        "tensor": "L3.gelu"
+      },
+      {
+        "from": "L3.up_proj",
+        "to": "L3.multiply",
+        "tensor": "L3.up"
+      },
+      {
+        "from": "L3.multiply",
+        "to": "L3.down_proj",
+        "tensor": "L3.fused"
+      },
+      {
+        "from": "L3.down_proj",
+        "to": "L3.post_ffn_norm",
+        "tensor": "L3.down"
+      },
+      {
+        "from": "L3.ple_inject",
+        "to": "L3.ffn_residual_add",
+        "tensor": "L3.ple"
+      },
+      {
+        "from": "L3.post_ffn_norm",
+        "to": "L3.ffn_residual_add",
+        "tensor": "L3.post_ffn"
+      },
+      {
+        "from": "L3.ffn_residual_add",
+        "to": "final.norm",
+        "tensor": "L3.ffn_residual"
+      },
+      {
+        "from": "final.norm",
+        "to": "final.lm_head",
+        "tensor": "final.norm.out"
+      },
+      {
+        "from": "final.lm_head",
+        "to": "final.softcap",
+        "tensor": "final.logits"
+      }
+    ]
+  },
+  "tensors": {
+    "param.model.embed_tokens.weight": {
+      "id": "param.model.embed_tokens.weight",
+      "label": "model.embed_tokens.weight",
+      "shape": [
+        262144,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "input.tokens": {
+      "id": "input.tokens",
+      "label": "Token ids",
+      "shape": [
+        8
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "embed.output": {
+      "id": "embed.output",
+      "label": "Embedding",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.input_layernorm.weight": {
+      "id": "param.model.layers.0.input_layernorm.weight",
+      "label": "model.layers.0.input_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.pre_attn": {
+      "id": "L0.pre_attn",
+      "label": "L0.pre_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.q_proj.weight": {
+      "id": "param.model.layers.0.self_attn.q_proj.weight",
+      "label": "model.layers.0.self_attn.q_proj.weight",
+      "shape": [
+        2048,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.q": {
+      "id": "L0.q",
+      "label": "L0.q",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.k_proj.weight": {
+      "id": "param.model.layers.0.self_attn.k_proj.weight",
+      "label": "model.layers.0.self_attn.k_proj.weight",
+      "shape": [
+        512,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.k": {
+      "id": "L0.k",
+      "label": "L0.k",
+      "shape": [
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.v_proj.weight": {
+      "id": "param.model.layers.0.self_attn.v_proj.weight",
+      "label": "model.layers.0.self_attn.v_proj.weight",
+      "shape": [
+        512,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.v": {
+      "id": "L0.v",
+      "label": "L0.v",
+      "shape": [
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.q_norm.weight": {
+      "id": "param.model.layers.0.self_attn.q_norm.weight",
+      "label": "model.layers.0.self_attn.q_norm.weight",
+      "shape": [
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.q_norm": {
+      "id": "L0.q_norm",
+      "label": "L0.q_norm",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.q_rope": {
+      "id": "L0.q_rope",
+      "label": "Q after RoPE",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.k_norm.weight": {
+      "id": "param.model.layers.0.self_attn.k_norm.weight",
+      "label": "model.layers.0.self_attn.k_norm.weight",
+      "shape": [
+        512
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.k_norm": {
+      "id": "L0.k_norm",
+      "label": "L0.k_norm",
+      "shape": [
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.v_norm.weight": {
+      "id": "param.model.layers.0.self_attn.v_norm.weight",
+      "label": "model.layers.0.self_attn.v_norm.weight",
+      "shape": [
+        512
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.v_norm": {
+      "id": "L0.v_norm",
+      "label": "L0.v_norm",
+      "shape": [
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.k_rope": {
+      "id": "L0.k_rope",
+      "label": "K after RoPE",
+      "shape": [
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.q_heads": {
+      "id": "L0.q_heads",
+      "label": "Q heads",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.k_heads": {
+      "id": "L0.k_heads",
+      "label": "K heads",
+      "shape": [
+        2,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.v_heads": {
+      "id": "L0.v_heads",
+      "label": "V heads",
+      "shape": [
+        2,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.k_expanded": {
+      "id": "L0.k_expanded",
+      "label": "K repeated for GQA",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.v_expanded": {
+      "id": "L0.v_expanded",
+      "label": "V repeated for GQA",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.scores": {
+      "id": "L0.scores",
+      "label": "QK scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.scores_scaled": {
+      "id": "L0.scores_scaled",
+      "label": "Scaled scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.scores_masked": {
+      "id": "L0.scores_masked",
+      "label": "Masked scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.probs": {
+      "id": "L0.probs",
+      "label": "Attention probabilities",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.weighted": {
+      "id": "L0.weighted",
+      "label": "Weighted values",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.concat": {
+      "id": "L0.concat",
+      "label": "Concatenated heads",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.self_attn.o_proj.weight": {
+      "id": "param.model.layers.0.self_attn.o_proj.weight",
+      "label": "model.layers.0.self_attn.o_proj.weight",
+      "shape": [
+        2560,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.attn_out": {
+      "id": "L0.attn_out",
+      "label": "L0.attn_out",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.post_attention_layernorm.weight": {
+      "id": "param.model.layers.0.post_attention_layernorm.weight",
+      "label": "model.layers.0.post_attention_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.post_attn": {
+      "id": "L0.post_attn",
+      "label": "L0.post_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.attn_residual": {
+      "id": "L0.attn_residual",
+      "label": "Attention residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.ple": {
+      "id": "L0.ple",
+      "label": "Per-layer embedding injection",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.pre_feedforward_layernorm.weight": {
+      "id": "param.model.layers.0.pre_feedforward_layernorm.weight",
+      "label": "model.layers.0.pre_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.pre_ffn": {
+      "id": "L0.pre_ffn",
+      "label": "L0.pre_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.mlp.gate_proj.weight": {
+      "id": "param.model.layers.0.mlp.gate_proj.weight",
+      "label": "model.layers.0.mlp.gate_proj.weight",
+      "shape": [
+        10240,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.gate": {
+      "id": "L0.gate",
+      "label": "L0.gate",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.mlp.up_proj.weight": {
+      "id": "param.model.layers.0.mlp.up_proj.weight",
+      "label": "model.layers.0.mlp.up_proj.weight",
+      "shape": [
+        10240,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.up": {
+      "id": "L0.up",
+      "label": "L0.up",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.gelu": {
+      "id": "L0.gelu",
+      "label": "GELU(gate)",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.fused": {
+      "id": "L0.fused",
+      "label": "GELU(gate) \u00d7 up",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.mlp.down_proj.weight": {
+      "id": "param.model.layers.0.mlp.down_proj.weight",
+      "label": "model.layers.0.mlp.down_proj.weight",
+      "shape": [
+        2560,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.down": {
+      "id": "L0.down",
+      "label": "L0.down",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.0.post_feedforward_layernorm.weight": {
+      "id": "param.model.layers.0.post_feedforward_layernorm.weight",
+      "label": "model.layers.0.post_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.post_ffn": {
+      "id": "L0.post_ffn",
+      "label": "L0.post_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.ffn_residual": {
+      "id": "L0.ffn_residual",
+      "label": "FFN residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.input": {
+      "id": "L1.input",
+      "label": "Full attention residual input",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "param.model.layers.1.input_layernorm.weight": {
+      "id": "param.model.layers.1.input_layernorm.weight",
+      "label": "model.layers.1.input_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.pre_attn": {
+      "id": "L1.pre_attn",
+      "label": "L1.pre_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.q_proj.weight": {
+      "id": "param.model.layers.1.self_attn.q_proj.weight",
+      "label": "model.layers.1.self_attn.q_proj.weight",
+      "shape": [
+        4096,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.q": {
+      "id": "L1.q",
+      "label": "L1.q",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.k_proj.weight": {
+      "id": "param.model.layers.1.self_attn.k_proj.weight",
+      "label": "model.layers.1.self_attn.k_proj.weight",
+      "shape": [
+        1024,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.k": {
+      "id": "L1.k",
+      "label": "L1.k",
+      "shape": [
+        8,
+        1024
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.v_proj.weight": {
+      "id": "param.model.layers.1.self_attn.v_proj.weight",
+      "label": "model.layers.1.self_attn.v_proj.weight",
+      "shape": [
+        1024,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.v": {
+      "id": "L1.v",
+      "label": "L1.v",
+      "shape": [
+        8,
+        1024
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.q_norm.weight": {
+      "id": "param.model.layers.1.self_attn.q_norm.weight",
+      "label": "model.layers.1.self_attn.q_norm.weight",
+      "shape": [
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.q_norm": {
+      "id": "L1.q_norm",
+      "label": "L1.q_norm",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.q_rope": {
+      "id": "L1.q_rope",
+      "label": "Q after RoPE",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.k_norm.weight": {
+      "id": "param.model.layers.1.self_attn.k_norm.weight",
+      "label": "model.layers.1.self_attn.k_norm.weight",
+      "shape": [
+        1024
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.k_norm": {
+      "id": "L1.k_norm",
+      "label": "L1.k_norm",
+      "shape": [
+        8,
+        1024
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.v_norm.weight": {
+      "id": "param.model.layers.1.self_attn.v_norm.weight",
+      "label": "model.layers.1.self_attn.v_norm.weight",
+      "shape": [
+        1024
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.v_norm": {
+      "id": "L1.v_norm",
+      "label": "L1.v_norm",
+      "shape": [
+        8,
+        1024
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.k_rope": {
+      "id": "L1.k_rope",
+      "label": "K after RoPE",
+      "shape": [
+        8,
+        1024
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.q_heads": {
+      "id": "L1.q_heads",
+      "label": "Q heads",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.k_heads": {
+      "id": "L1.k_heads",
+      "label": "K heads",
+      "shape": [
+        2,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.v_heads": {
+      "id": "L1.v_heads",
+      "label": "V heads",
+      "shape": [
+        2,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.k_expanded": {
+      "id": "L1.k_expanded",
+      "label": "K repeated for GQA",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.v_expanded": {
+      "id": "L1.v_expanded",
+      "label": "V repeated for GQA",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.scores": {
+      "id": "L1.scores",
+      "label": "QK scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.scores_scaled": {
+      "id": "L1.scores_scaled",
+      "label": "Scaled scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.scores_masked": {
+      "id": "L1.scores_masked",
+      "label": "Masked scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.probs": {
+      "id": "L1.probs",
+      "label": "Attention probabilities",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.weighted": {
+      "id": "L1.weighted",
+      "label": "Weighted values",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.concat": {
+      "id": "L1.concat",
+      "label": "Concatenated heads",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.self_attn.o_proj.weight": {
+      "id": "param.model.layers.1.self_attn.o_proj.weight",
+      "label": "model.layers.1.self_attn.o_proj.weight",
+      "shape": [
+        2560,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.attn_out": {
+      "id": "L1.attn_out",
+      "label": "L1.attn_out",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.post_attention_layernorm.weight": {
+      "id": "param.model.layers.1.post_attention_layernorm.weight",
+      "label": "model.layers.1.post_attention_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.post_attn": {
+      "id": "L1.post_attn",
+      "label": "L1.post_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.attn_residual": {
+      "id": "L1.attn_residual",
+      "label": "Attention residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.ple": {
+      "id": "L1.ple",
+      "label": "Per-layer embedding injection",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.pre_feedforward_layernorm.weight": {
+      "id": "param.model.layers.1.pre_feedforward_layernorm.weight",
+      "label": "model.layers.1.pre_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.pre_ffn": {
+      "id": "L1.pre_ffn",
+      "label": "L1.pre_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.mlp.gate_proj.weight": {
+      "id": "param.model.layers.1.mlp.gate_proj.weight",
+      "label": "model.layers.1.mlp.gate_proj.weight",
+      "shape": [
+        10240,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.gate": {
+      "id": "L1.gate",
+      "label": "L1.gate",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.mlp.up_proj.weight": {
+      "id": "param.model.layers.1.mlp.up_proj.weight",
+      "label": "model.layers.1.mlp.up_proj.weight",
+      "shape": [
+        10240,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.up": {
+      "id": "L1.up",
+      "label": "L1.up",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.gelu": {
+      "id": "L1.gelu",
+      "label": "GELU(gate)",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.fused": {
+      "id": "L1.fused",
+      "label": "GELU(gate) \u00d7 up",
+      "shape": [
+        8,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.mlp.down_proj.weight": {
+      "id": "param.model.layers.1.mlp.down_proj.weight",
+      "label": "model.layers.1.mlp.down_proj.weight",
+      "shape": [
+        2560,
+        10240
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.down": {
+      "id": "L1.down",
+      "label": "L1.down",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.1.post_feedforward_layernorm.weight": {
+      "id": "param.model.layers.1.post_feedforward_layernorm.weight",
+      "label": "model.layers.1.post_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L1.post_ffn": {
+      "id": "L1.post_ffn",
+      "label": "L1.post_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L1.ffn_residual": {
+      "id": "L1.ffn_residual",
+      "label": "FFN residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.input": {
+      "id": "L2.input",
+      "label": "Shared sliding \u00b7 Q-only residual input",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "param.model.layers.2.input_layernorm.weight": {
+      "id": "param.model.layers.2.input_layernorm.weight",
+      "label": "model.layers.2.input_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.pre_attn": {
+      "id": "L2.pre_attn",
+      "label": "L2.pre_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.self_attn.q_proj.weight": {
+      "id": "param.model.layers.2.self_attn.q_proj.weight",
+      "label": "model.layers.2.self_attn.q_proj.weight",
+      "shape": [
+        2048,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.q": {
+      "id": "L2.q",
+      "label": "L2.q",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.k_cache": {
+      "id": "L2.k_cache",
+      "label": "Shared K",
+      "shape": [
+        8,
+        2,
+        256
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "L2.v_cache": {
+      "id": "L2.v_cache",
+      "label": "Shared V",
+      "shape": [
+        8,
+        2,
+        256
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "param.model.layers.2.self_attn.q_norm.weight": {
+      "id": "param.model.layers.2.self_attn.q_norm.weight",
+      "label": "model.layers.2.self_attn.q_norm.weight",
+      "shape": [
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.q_norm": {
+      "id": "L2.q_norm",
+      "label": "L2.q_norm",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.q_rope": {
+      "id": "L2.q_rope",
+      "label": "Q after RoPE",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.q_heads": {
+      "id": "L2.q_heads",
+      "label": "Q heads",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.k_heads": {
+      "id": "L2.k_heads",
+      "label": "K heads",
+      "shape": [
+        2,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.v_heads": {
+      "id": "L2.v_heads",
+      "label": "V heads",
+      "shape": [
+        2,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.k_expanded": {
+      "id": "L2.k_expanded",
+      "label": "K repeated for GQA",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.v_expanded": {
+      "id": "L2.v_expanded",
+      "label": "V repeated for GQA",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.scores": {
+      "id": "L2.scores",
+      "label": "QK scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.scores_scaled": {
+      "id": "L2.scores_scaled",
+      "label": "Scaled scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.scores_masked": {
+      "id": "L2.scores_masked",
+      "label": "Masked scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.probs": {
+      "id": "L2.probs",
+      "label": "Attention probabilities",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.weighted": {
+      "id": "L2.weighted",
+      "label": "Weighted values",
+      "shape": [
+        8,
+        8,
+        256
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.concat": {
+      "id": "L2.concat",
+      "label": "Concatenated heads",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.self_attn.o_proj.weight": {
+      "id": "param.model.layers.2.self_attn.o_proj.weight",
+      "label": "model.layers.2.self_attn.o_proj.weight",
+      "shape": [
+        2560,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.attn_out": {
+      "id": "L2.attn_out",
+      "label": "L2.attn_out",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.post_attention_layernorm.weight": {
+      "id": "param.model.layers.2.post_attention_layernorm.weight",
+      "label": "model.layers.2.post_attention_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.post_attn": {
+      "id": "L2.post_attn",
+      "label": "L2.post_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.attn_residual": {
+      "id": "L2.attn_residual",
+      "label": "Attention residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.ple": {
+      "id": "L2.ple",
+      "label": "Per-layer embedding injection",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.pre_feedforward_layernorm.weight": {
+      "id": "param.model.layers.2.pre_feedforward_layernorm.weight",
+      "label": "model.layers.2.pre_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.pre_ffn": {
+      "id": "L2.pre_ffn",
+      "label": "L2.pre_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.mlp.gate_proj.weight": {
+      "id": "param.model.layers.2.mlp.gate_proj.weight",
+      "label": "model.layers.2.mlp.gate_proj.weight",
+      "shape": [
+        12288,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.gate": {
+      "id": "L2.gate",
+      "label": "L2.gate",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.mlp.up_proj.weight": {
+      "id": "param.model.layers.2.mlp.up_proj.weight",
+      "label": "model.layers.2.mlp.up_proj.weight",
+      "shape": [
+        12288,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.up": {
+      "id": "L2.up",
+      "label": "L2.up",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.gelu": {
+      "id": "L2.gelu",
+      "label": "GELU(gate)",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.fused": {
+      "id": "L2.fused",
+      "label": "GELU(gate) \u00d7 up",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.mlp.down_proj.weight": {
+      "id": "param.model.layers.2.mlp.down_proj.weight",
+      "label": "model.layers.2.mlp.down_proj.weight",
+      "shape": [
+        2560,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.down": {
+      "id": "L2.down",
+      "label": "L2.down",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.2.post_feedforward_layernorm.weight": {
+      "id": "param.model.layers.2.post_feedforward_layernorm.weight",
+      "label": "model.layers.2.post_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L2.post_ffn": {
+      "id": "L2.post_ffn",
+      "label": "L2.post_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L2.ffn_residual": {
+      "id": "L2.ffn_residual",
+      "label": "FFN residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.input": {
+      "id": "L3.input",
+      "label": "Shared full \u00b7 Q-only residual input",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "param.model.layers.3.input_layernorm.weight": {
+      "id": "param.model.layers.3.input_layernorm.weight",
+      "label": "model.layers.3.input_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.pre_attn": {
+      "id": "L3.pre_attn",
+      "label": "L3.pre_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.self_attn.q_proj.weight": {
+      "id": "param.model.layers.3.self_attn.q_proj.weight",
+      "label": "model.layers.3.self_attn.q_proj.weight",
+      "shape": [
+        4096,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.q": {
+      "id": "L3.q",
+      "label": "L3.q",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.k_cache": {
+      "id": "L3.k_cache",
+      "label": "Shared K",
+      "shape": [
+        8,
+        2,
+        512
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "L3.v_cache": {
+      "id": "L3.v_cache",
+      "label": "Shared V",
+      "shape": [
+        8,
+        2,
+        512
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "param.model.layers.3.self_attn.q_norm.weight": {
+      "id": "param.model.layers.3.self_attn.q_norm.weight",
+      "label": "model.layers.3.self_attn.q_norm.weight",
+      "shape": [
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.q_norm": {
+      "id": "L3.q_norm",
+      "label": "L3.q_norm",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.q_rope": {
+      "id": "L3.q_rope",
+      "label": "Q after RoPE",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.q_heads": {
+      "id": "L3.q_heads",
+      "label": "Q heads",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.k_heads": {
+      "id": "L3.k_heads",
+      "label": "K heads",
+      "shape": [
+        2,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.v_heads": {
+      "id": "L3.v_heads",
+      "label": "V heads",
+      "shape": [
+        2,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.k_expanded": {
+      "id": "L3.k_expanded",
+      "label": "K repeated for GQA",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.v_expanded": {
+      "id": "L3.v_expanded",
+      "label": "V repeated for GQA",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.scores": {
+      "id": "L3.scores",
+      "label": "QK scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.scores_scaled": {
+      "id": "L3.scores_scaled",
+      "label": "Scaled scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.scores_masked": {
+      "id": "L3.scores_masked",
+      "label": "Masked scores",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.probs": {
+      "id": "L3.probs",
+      "label": "Attention probabilities",
+      "shape": [
+        8,
+        8,
+        8
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.weighted": {
+      "id": "L3.weighted",
+      "label": "Weighted values",
+      "shape": [
+        8,
+        8,
+        512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.concat": {
+      "id": "L3.concat",
+      "label": "Concatenated heads",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.self_attn.o_proj.weight": {
+      "id": "param.model.layers.3.self_attn.o_proj.weight",
+      "label": "model.layers.3.self_attn.o_proj.weight",
+      "shape": [
+        2560,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.attn_out": {
+      "id": "L3.attn_out",
+      "label": "L3.attn_out",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.post_attention_layernorm.weight": {
+      "id": "param.model.layers.3.post_attention_layernorm.weight",
+      "label": "model.layers.3.post_attention_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.post_attn": {
+      "id": "L3.post_attn",
+      "label": "L3.post_attn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.attn_residual": {
+      "id": "L3.attn_residual",
+      "label": "Attention residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.ple": {
+      "id": "L3.ple",
+      "label": "Per-layer embedding injection",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.pre_feedforward_layernorm.weight": {
+      "id": "param.model.layers.3.pre_feedforward_layernorm.weight",
+      "label": "model.layers.3.pre_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.pre_ffn": {
+      "id": "L3.pre_ffn",
+      "label": "L3.pre_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.mlp.gate_proj.weight": {
+      "id": "param.model.layers.3.mlp.gate_proj.weight",
+      "label": "model.layers.3.mlp.gate_proj.weight",
+      "shape": [
+        12288,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.gate": {
+      "id": "L3.gate",
+      "label": "L3.gate",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.mlp.up_proj.weight": {
+      "id": "param.model.layers.3.mlp.up_proj.weight",
+      "label": "model.layers.3.mlp.up_proj.weight",
+      "shape": [
+        12288,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.up": {
+      "id": "L3.up",
+      "label": "L3.up",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.gelu": {
+      "id": "L3.gelu",
+      "label": "GELU(gate)",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.fused": {
+      "id": "L3.fused",
+      "label": "GELU(gate) \u00d7 up",
+      "shape": [
+        8,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.mlp.down_proj.weight": {
+      "id": "param.model.layers.3.mlp.down_proj.weight",
+      "label": "model.layers.3.mlp.down_proj.weight",
+      "shape": [
+        2560,
+        12288
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.down": {
+      "id": "L3.down",
+      "label": "L3.down",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.layers.3.post_feedforward_layernorm.weight": {
+      "id": "param.model.layers.3.post_feedforward_layernorm.weight",
+      "label": "model.layers.3.post_feedforward_layernorm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L3.post_ffn": {
+      "id": "L3.post_ffn",
+      "label": "L3.post_ffn",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L3.ffn_residual": {
+      "id": "L3.ffn_residual",
+      "label": "FFN residual",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.model.norm.weight": {
+      "id": "param.model.norm.weight",
+      "label": "model.norm.weight",
+      "shape": [
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "final.norm.out": {
+      "id": "final.norm.out",
+      "label": "final.norm.out",
+      "shape": [
+        8,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.lm_head.weight": {
+      "id": "param.lm_head.weight",
+      "label": "lm_head.weight",
+      "shape": [
+        262144,
+        2560
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "final.logits": {
+      "id": "final.logits",
+      "label": "final.logits",
+      "shape": [
+        8,
+        262144
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "final.logits_capped": {
+      "id": "final.logits_capped",
+      "label": "Softcapped logits",
+      "shape": [
+        8,
+        262144
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    }
+  },
+  "notes": {
+    "mode": "structure-only",
+    "desc": "Representative Gemma 4 E4B layers: sliding, full, and KV-shared. No weights, tokenizer, values, heatmaps, or final inference result.",
+    "layer_count": 42
+  }
+}

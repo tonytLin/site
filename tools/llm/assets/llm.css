@@ -1,6 +1,22 @@
 /* LLM visualizer page */
 
 .llm-page{
+<<<<<<< Updated upstream:assets/llm/llm.css
+=======
+	--llm-weight-color: #111827;
+	--llm-processed-color: #8e99a8;
+	--llm-flow-color: #7b8798;
+	--llm-label-bg: rgba(250, 251, 253, 0.92);
+	--llm-label-color: #374151;
+	--llm-label-border: rgba(157, 167, 181, 0.32);
+	--llm-op-bg: rgba(250, 251, 253, 0.82);
+	--llm-op-color: #5f6c7f;
+	--llm-op-border: rgba(154, 166, 183, 0.35);
+	--llm-section-color: #7b8493;
+	--llm-token-color: #174b2b;
+	--llm-skeleton-weight-accent: #b45309;
+	--llm-skeleton-processed-accent: #0369a1;
+>>>>>>> Stashed changes:tools/llm/assets/llm.css
 	height: 100vh;
 	height: 100dvh;
 	overflow: hidden;
@@ -440,13 +456,32 @@
 	text-align: left;
 }
 
-.llm-model-card{
+.llm-head-stack{
 	position: absolute;
 	top: 18px;
 	left: 50%;
+<<<<<<< Updated upstream:assets/llm/llm.css
 	z-index: 4;
 	padding: 8px 18px 9px;
+=======
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	max-width: calc(100% - 32px);
+>>>>>>> Stashed changes:tools/llm/assets/llm.css
 	transform: translateX(-50%);
+	pointer-events: none;
+}
+
+.llm-model-card{
+	position: static;
+	top: auto;
+	left: auto;
+	z-index: auto;
+	padding: 8px 18px 9px;
+	transform: none;
 	pointer-events: none;
 	border: 1px solid #aebfe3;
 	border-radius: 8px;
@@ -481,6 +516,38 @@
 	display: block;
 }
 
+.llm-layer-description-object{
+	display: flex;
+	flex-direction: row;
+	align-items: baseline;
+	gap: 8px;
+	padding: 4px 12px 5px;
+	border: 1px solid rgba(146, 162, 188, 0.42);
+	border-radius: 6px;
+	background: rgba(235, 242, 255, 0.86);
+	color: #31476f;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	text-align: center;
+	pointer-events: none;
+	white-space: nowrap;
+	box-shadow: 0 4px 14px rgba(60, 83, 134, 0.14);
+}
+
+.llm-layer-description-object-title{
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 1.25;
+	letter-spacing: 0.02em;
+}
+
+.llm-layer-description-object-subtitle{
+	font-size: 8.5px;
+	font-weight: 500;
+	line-height: 1.35;
+	letter-spacing: 0.01em;
+	color: #5b6f96;
+}
+
 .llm-token-letter{
 	color: #174b2b;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -495,8 +562,13 @@
 
 .llm-tooltip{
 	position: absolute;
+<<<<<<< Updated upstream:assets/llm/llm.css
 	z-index: 6;
 	max-width: 220px;
+=======
+	z-index: 30;
+	max-width: 340px;
+>>>>>>> Stashed changes:tools/llm/assets/llm.css
 	padding: 6px 9px 7px;
 	border-radius: 5px;
 	background: rgba(28, 37, 52, 0.94);
@@ -703,9 +775,16 @@
 	text-align: left;
 }
 
-	.llm-model-card{
+	.llm-head-stack{
 		top: 12px;
+	}
+
+	.llm-model-card{
 		padding: 5px 12px 6px;
+	}
+
+	.llm-layer-description-object{
+		padding: 3px 9px 4px;
 	}
 
 	.llm-model-title{
@@ -759,3 +838,536 @@
 		font-size: 9px;
 	}
 }
+<<<<<<< Updated upstream:assets/llm/llm.css
+=======
+
+/* --- Theme toggle ------------------------------------------------ */
+
+.llm-page #main_nav .llm-theme-toggle{
+	margin-left: auto;
+}
+
+.llm-page #main_nav a.nav_github{
+	margin-left: 0;
+}
+
+.llm-theme-toggle{
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 8px;
+	border: 1px solid rgba(203, 199, 185, 0.36);
+	border-radius: 4px;
+	background: transparent;
+	color: #cbc7b9;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.llm-theme-toggle:hover{
+	border-color: #cbc7b9;
+	color: #fff;
+}
+
+.llm-theme-toggle:focus-visible{
+	outline: 2px solid #5cf;
+	outline-offset: 3px;
+}
+
+.llm-theme-toggle-icon{
+	font-size: 1.1em;
+	line-height: 1;
+}
+
+/* --- Dark mode --------------------------------------------------- */
+
+.llm-page.llm-dark{
+	--llm-weight-color: #ffffff;
+	--llm-processed-color: #6b7280;
+	--llm-flow-color: #94a3b8;
+	--llm-label-bg: rgba(17, 22, 30, 0.92);
+	--llm-label-color: #e5e7eb;
+	--llm-label-border: rgba(148, 163, 184, 0.35);
+	--llm-op-bg: rgba(17, 22, 30, 0.82);
+	--llm-op-color: #cbd5e1;
+	--llm-op-border: rgba(148, 163, 184, 0.35);
+	--llm-section-color: #94a3b8;
+	--llm-token-color: #e5e7eb;
+	--llm-skeleton-weight-accent: #fbbf24;
+	--llm-skeleton-processed-accent: #38bdf8;
+	background: #0f131a;
+	color: #e5e7eb;
+}
+
+.llm-page.llm-dark #page{
+	background: transparent;
+	color: inherit;
+}
+
+.llm-page.llm-dark #llm-stage{
+	background-color: #0f131a;
+	background-image:
+		radial-gradient(circle at 52% 34%, rgba(30, 41, 59, 0.92) 0%, rgba(15, 19, 26, 0) 60%),
+		radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
+}
+
+.llm-page.llm-dark .llm-panel{
+	background: linear-gradient(180deg, #151b24 0%, #11161e 100%);
+	border-right-color: rgba(148, 163, 184, 0.18);
+}
+
+.llm-page.llm-dark .llm-panel-header{
+	border-bottom-color: rgba(148, 163, 184, 0.18);
+}
+
+.llm-page.llm-dark .llm-panel-kicker{
+	color: #8b98ab;
+}
+
+.llm-page.llm-dark .llm-panel-title{
+	color: #e5e7eb;
+}
+
+.llm-page.llm-dark .llm-panel-toggle{
+	border-color: rgba(148, 163, 184, 0.35);
+	background: rgba(255, 255, 255, 0.04);
+	color: #cbd5e1;
+}
+
+.llm-page.llm-dark .llm-panel-toggle:hover{
+	border-color: #94a3b8;
+	color: #ffffff;
+}
+
+.llm-page.llm-dark .llm-panel-rail{
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-panel-label{
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-panel-textarea{
+	border-color: rgba(148, 163, 184, 0.28);
+	background: rgba(7, 11, 17, 0.7);
+	color: #e5e7eb;
+}
+
+.llm-page.llm-dark .llm-panel-textarea:focus{
+	border-color: #6b83d9;
+}
+
+.llm-page.llm-dark .llm-panel-textarea::placeholder{
+	color: #64748b;
+}
+
+.llm-page.llm-dark .llm-panel-button--secondary{
+	border-color: rgba(148, 163, 184, 0.35);
+	background: rgba(255, 255, 255, 0.04);
+	color: #cbd5e1;
+}
+
+.llm-page.llm-dark .llm-panel-button--secondary:hover{
+	border-color: #94a3b8;
+	color: #ffffff;
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.llm-page.llm-dark .llm-layer-mode-label{
+	color: #8b98ab;
+}
+
+.llm-page.llm-dark .llm-layer-mode-button{
+	border-color: rgba(148, 163, 184, 0.35);
+	background: rgba(255, 255, 255, 0.04);
+	color: #cbd5e1;
+}
+
+.llm-page.llm-dark .llm-layer-mode-button:hover{
+	border-color: #94a3b8;
+	color: #ffffff;
+}
+
+.llm-page.llm-dark .llm-layer-mode-button.is-active{
+	border-color: #536fb5;
+	background: #536fb5;
+	color: #f7f9ff;
+}
+
+.llm-page.llm-dark .llm-panel-status{
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-panel-status.is-error{
+	color: #f0a3a3;
+}
+
+.llm-page.llm-dark .llm-panel-note{
+	color: #7f8da0;
+}
+
+.llm-page.llm-dark .llm-panel-note code{
+	color: #aab6c8;
+}
+
+.llm-page.llm-dark .llm-model-card{
+	border-color: rgba(129, 154, 198, 0.5);
+	background: linear-gradient(180deg, rgba(29, 41, 61, 0.95), rgba(22, 33, 51, 0.92));
+	color: #e8eefc;
+	box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3);
+}
+
+.llm-page.llm-dark .llm-model-stats{
+	color: #aebbd3;
+}
+
+.llm-page.llm-dark .llm-layer-description-object{
+	border-color: rgba(129, 154, 198, 0.32);
+	background: rgba(24, 35, 52, 0.86);
+	color: #dbe6f8;
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+
+.llm-page.llm-dark .llm-layer-description-object-subtitle{
+	color: #a9b8d0;
+}
+
+.llm-page.llm-dark .llm-reset{
+	border-color: rgba(148, 163, 184, 0.35);
+	background: rgba(17, 22, 30, 0.8);
+	color: #cbd5e1;
+}
+
+.llm-page.llm-dark .llm-reset:hover{
+	border-color: #94a3b8;
+	color: #ffffff;
+}
+
+.llm-page.llm-dark .llm-legend{
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-credit{
+	color: #64748b;
+}
+
+.llm-page.llm-dark .llm-credit a{
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-credit a:hover{
+	color: #cbd5e1;
+}
+
+.llm-page.llm-dark .llm-hint{
+	color: #7f8da0;
+}
+
+.llm-page.llm-dark .llm-loading{
+	background: #0f131a;
+	color: #94a3b8;
+}
+
+.llm-page.llm-dark .llm-loading.is-error{
+	color: #f0a3a3;
+}
+
+.llm-page.llm-dark .llm-label{
+	box-shadow: 0 0.1em 0.2em rgba(0, 0, 0, 0.24);
+}
+
+.llm-page.llm-dark .llm-theme-toggle{
+	border-color: rgba(203, 199, 185, 0.36);
+	color: #e5e7eb;
+}
+
+.llm-page.llm-dark .llm-theme-toggle:hover{
+	border-color: #ffffff;
+	color: #ffffff;
+}
+
+/* --- Skeleton view ------------------------------------------------ */
+
+#llm-viewport.llm-skeleton-mode .llm-label{
+	display: block;
+	font-size: calc(7.5px * var(--label-scale, 1));
+}
+
+#llm-viewport.llm-skeleton-mode .llm-label--long{
+	font-size: calc(6.8px * var(--label-scale, 1));
+}
+
+#llm-viewport.llm-skeleton-mode .llm-label--very-long{
+	font-size: calc(6.1px * var(--label-scale, 1));
+}
+
+#llm-viewport.llm-skeleton-mode .llm-label--minor{
+	display: none;
+}
+
+#llm-viewport.llm-skeleton-mode .llm-label--section{
+	font-size: calc(6.5px * var(--label-scale, 1));
+}
+
+#llm-viewport.llm-skeleton-mode .llm-label--section.llm-label--long{
+	font-size: calc(6.1px * var(--label-scale, 1));
+}
+
+.llm-tooltip-op{
+	display: block;
+	margin-top: 3px;
+	color: #aeb7c6;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 9px;
+	line-height: 1.35;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.llm-tooltip-description{
+	margin-top: 7px;
+	color: #dbe3ef;
+	font-size: 10.5px;
+	line-height: 1.45;
+	white-space: normal;
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+.llm-tooltip-formula{
+	display: block;
+	margin-top: 6px;
+	padding: 4px 6px;
+	border-radius: 3px;
+	background: rgba(255, 255, 255, 0.07);
+	color: #f2f6ff;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 10px;
+	line-height: 1.4;
+	white-space: pre-wrap;
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+.llm-tooltip-meta{
+	display: block;
+	margin-top: 5px;
+	color: #93a1b5;
+	font-size: 9px;
+	letter-spacing: 0.02em;
+	text-transform: none;
+}
+
+.llm-skeleton-legend{
+	display: none;
+	flex-wrap: wrap;
+	max-width: calc(100% - 40px);
+	row-gap: 4px;
+}
+
+.llm-page.llm-skeleton-active .llm-legend:not(.llm-skeleton-legend){
+	display: none;
+}
+
+.llm-page.llm-skeleton-active .llm-skeleton-legend{
+	display: flex;
+}
+
+.llm-dot--embedding{ background: #9aa8ba; }
+.llm-dot--attention{ background: #8496ad; }
+.llm-dot--mlp{ background: #8b9d8f; }
+.llm-dot--output{ background: #a69780; }
+
+.llm-page.llm-dark .llm-dot--embedding{ background: #46566b; }
+.llm-page.llm-dark .llm-dot--attention{ background: #52647b; }
+.llm-page.llm-dark .llm-dot--mlp{ background: #4c5f52; }
+.llm-page.llm-dark .llm-dot--output{ background: #6a5b49; }
+
+/* Keep the skeleton legend clear of the panel on narrow viewports. */
+.llm-skeleton-legend{
+	left: auto;
+	right: 20px;
+	bottom: 42px;
+	justify-content: flex-end;
+}
+
+/* --- Layer map --------------------------------------------------- */
+
+.llm-layer-map{
+	position: absolute;
+	top: 150px;
+	left: 20px;
+	right: 20px;
+	z-index: 4;
+	padding: 7px 10px 8px;
+	border: 1px solid rgba(129, 154, 198, 0.34);
+	border-radius: 7px;
+	background: rgba(17, 22, 30, 0.84);
+	backdrop-filter: blur(5px);
+	-webkit-backdrop-filter: blur(5px);
+	pointer-events: none;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-map{
+	border-color: rgba(126, 141, 163, 0.35);
+	background: rgba(250, 251, 253, 0.9);
+}
+
+.llm-layer-map-head{
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin-bottom: 5px;
+	color: #94a3b8;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 9px;
+	letter-spacing: 0.02em;
+}
+
+.llm-layer-map-head strong{
+	color: #e5e7eb;
+	font-size: 10px;
+	font-weight: 600;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-map-head strong{
+	color: #374151;
+}
+
+.llm-layer-map-track{
+	display: flex;
+	gap: 7px;
+	align-items: flex-end;
+}
+
+.llm-layer-group{
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.llm-layer-group-label{
+	margin-bottom: 3px;
+	color: #7f8da0;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 8px;
+	line-height: 1;
+	text-align: center;
+}
+
+.llm-layer-group-tiles{
+	display: flex;
+	gap: 2px;
+}
+
+.llm-layer-tile{
+	flex: 1 1 0;
+	height: 18px;
+	min-width: 0;
+	border-radius: 2px;
+	background: #52647b;
+	color: #e5e7eb;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 8px;
+	font-weight: 600;
+	line-height: 18px;
+	text-align: center;
+}
+
+.llm-layer-tile--full{
+	background: #d2a05f;
+	color: #1f2937;
+}
+
+.llm-layer-tile--shared{
+	box-shadow: inset 0 -3px 0 #38bdf8;
+	opacity: 0.9;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-tile{
+	background: #8496ad;
+	color: #f8fafc;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-tile--full{
+	background: #e0bd86;
+	color: #3f3122;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-tile--shared{
+	box-shadow: inset 0 -3px 0 #0369a1;
+}
+
+.llm-layer-tile--compressed{
+	background: #6d7895;
+	color: #f8fafc;
+}
+
+.llm-layer-tile--producer{
+	box-shadow: inset 0 3px 0 #fbbf24;
+}
+
+.llm-layer-tile--engram{
+	outline: 1px solid #c084fc;
+	outline-offset: -1px;
+}
+
+.llm-page:not(.llm-dark) .llm-layer-tile--compressed{
+	background: #7c89a6;
+	color: #f8fafc;
+}
+
+.llm-label-chip{
+	display: inline-block;
+	width: 0.62em;
+	height: 0.62em;
+	margin-right: 0.4em;
+	border-radius: 2px;
+	vertical-align: 0.02em;
+}
+
+.llm-label--tone-sliding .llm-label-chip{ background: #93c5fd; }
+.llm-label--tone-full .llm-label-chip{ background: #fdba74; }
+.llm-label--tone-compressed .llm-label-chip{ background: #5eead4; }
+
+.llm-label--tone-sliding.llm-label--shared-kv .llm-label-chip{ background: #2563eb; }
+.llm-label--tone-full.llm-label--shared-kv .llm-label-chip{ background: #c2410c; }
+.llm-label--tone-compressed.llm-label--shared-kv .llm-label-chip{ background: #0f766e; }
+
+.llm-label--engram .llm-label-chip{ outline: 1px solid #ff5cc8; outline-offset: 1px; }
+
+#llm-viewport.llm-skeleton-mode .llm-label--section{
+	white-space: pre-line;
+	text-align: center;
+	line-height: 1.2;
+}
+
+.llm-dot--residual{
+	background: #38bdf8;
+}
+
+.llm-label--tile-letter{
+	font-weight: 800;
+	letter-spacing: 0;
+	text-shadow: 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.llm-label--title{
+	font-size: 13px !important;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	color: var(--llm-label-color, #f8fafc);
+}
+
+.llm-label--subtitle{
+	font-size: 9.5px !important;
+	font-weight: 500;
+	letter-spacing: 0.01em;
+	color: var(--llm-muted-color, #aeb8c8);
+}
+
+
+>>>>>>> Stashed changes:tools/llm/assets/llm.css
