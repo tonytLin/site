@@ -22,12 +22,10 @@ const NANO_SKELETON_URL = '/tools/llm/assets/skeletons/nano-gpt.json';
 const GEMMA_SKELETON_URL = '/tools/llm/assets/skeletons/gemma-4-e4b.json';
 const DEEPSEEK_SKELETON_URL = '/tools/llm/assets/skeletons/deepseek-v41-flash-1017.json';
 const panelStatus = document.getElementById('llm-panel-status');
-const weightCompactButton = document.getElementById('llm-weights-compact');
-const weightExpandedButton = document.getElementById('llm-weights-expanded');
 
 const COLORS = {
-	weight: 0x4b5fe0,
-	processed: 0x4fba67,
+	weight: 0x111827,
+	processed: 0x6b7280,
 	line: 0x9aa4b2,
 	lineStrong: 0x7d889a,
 	flow: 0x6b7280,
@@ -78,11 +76,10 @@ const SCHEDULE_COLORS = {
 };
 
 const BLOCK_DEPTH = 1;
-const MAX_EXPANDED_CELLS = 512;
+const MAX_CUBE_AXIS = 24;
+const CUBE_SIZE = 0.42;
+const CUBE_PITCH = 0.48;
 const expandedCellGeometry = new THREE.BoxGeometry(1, 1, 1);
-const gridTextureCache = new Map();
-let weightRenderMode = 'compact';
-let currentSpec = null;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(28, 1, 1, 2000);
@@ -92,6 +89,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
+renderer.setClearColor(0x000000, 0);
 renderer.domElement.setAttribute('aria-hidden', 'true');
 stage.appendChild(renderer.domElement);
 
@@ -226,48 +224,33 @@ function gridForDims(rows, cols) {
 		displayRows = Math.max(1, Math.round(rows * scale));
 		displayCols = Math.max(1, Math.round(cols * scale));
 	}
-	ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-	ctx.lineWidth = 2;
-	for (let col = 0; col <= cols; col++) {
-		const x = Math.min(size - 1, col * cellW);
-		ctx.beginPath();
-		ctx.moveTo(x, 0);
-		ctx.lineTo(x, size);
-		ctx.stroke();
-	}
-	for (let row = 0; row <= rows; row++) {
-		const y = Math.min(size - 1, row * cellH);
-		ctx.beginPath();
-		ctx.moveTo(0, y);
-		ctx.lineTo(size, y);
-		ctx.stroke();
-	}
-	const texture = new THREE.CanvasTexture(canvas);
-	texture.colorSpace = THREE.SRGBColorSpace;
-	texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-	gridTextureCache.set(key, texture);
-	return texture;
+	return {
+		exact,
+		rows: displayRows,
+		cols: displayCols,
+		w: displayCols * CUBE_PITCH,
+		h: displayRows * CUBE_PITCH,
+	};
 }
 
 function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 	const dims = options.blockDims || options.weightDims;
-	let rows = Math.max(1, Math.round(dims[0]));
-	let cols = Math.max(1, Math.round(dims[1]));
-	let displayRows = rows;
-	let displayCols = cols;
-	const exact = rows * cols <= MAX_EXPANDED_CELLS;
-	if (!exact) {
-		// Use a square mosaic for large tensors. Actual dimensions stay in the tooltip.
-		const aspect = w / h;
-		displayCols = Math.max(2, Math.round(Math.sqrt(MAX_EXPANDED_CELLS * aspect)));
-		displayRows = Math.max(2, Math.round(MAX_EXPANDED_CELLS / displayCols));
-		while (displayRows * displayCols > MAX_EXPANDED_CELLS) {
-			if (displayRows >= displayCols) displayRows--;
-			else displayCols--;
+	const grid = gridForDims(dims[0], dims[1]);
+	const blockW = w;
+	const blockH = h;
+	const scaled = blockW > grid.w + 0.01 || blockH > grid.h + 0.01;
+	let displayRows = grid.rows;
+	let displayCols = grid.cols;
+	if (scaled) {
+		displayCols = Math.max(1, Math.round(blockW / CUBE_PITCH));
+		displayRows = Math.max(1, Math.round(blockH / CUBE_PITCH));
+		const maxCells = 1400;
+		while (displayCols * displayRows > maxCells) {
+			if (displayCols >= displayRows) displayCols--;
+			else displayRows--;
 		}
-		if (displayRows < 2) displayRows = 2;
-		if (displayCols < 2) displayCols = 2;
 	}
+	const exact = !scaled && grid.exact;
 	const count = displayRows * displayCols;
 	const material = new THREE.MeshStandardMaterial({
 		color,
@@ -278,17 +261,20 @@ function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 	});
 	const cells = new THREE.InstancedMesh(expandedCellGeometry, material, count);
 	const dummy = new THREE.Object3D();
-	const cellW = (w / displayCols) * 0.86;
-	const cellH = (h / displayRows) * 0.86;
+	// Same cube size everywhere; the grid extent follows the tensor dimensions.
+	const totalW = blockW;
+	const totalH = blockH;
+	const pitchX = blockW / displayCols;
+	const pitchY = blockH / displayRows;
 	let index = 0;
 	for (let row = 0; row < displayRows; row++) {
 		for (let col = 0; col < displayCols; col++) {
 			dummy.position.set(
-				-w / 2 + (col + 0.5) * (w / displayCols),
-				-h / 2 + (row + 0.5) * (h / displayRows),
+				-totalW / 2 + (col + 0.5) * pitchX,
+				-totalH / 2 + (row + 0.5) * pitchY,
 				0
 			);
-			dummy.scale.set(cellW, cellH, BLOCK_DEPTH);
+			dummy.scale.set(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
 			dummy.updateMatrix();
 			cells.setMatrixAt(index++, dummy.matrix);
 		}
@@ -298,8 +284,10 @@ function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 	cells.frustumCulled = false;
 	modelGroup.add(cells);
 
+
+
 	const hitbox = new THREE.Mesh(
-		new THREE.BoxGeometry(w, h, BLOCK_DEPTH),
+		new THREE.BoxGeometry(blockW, blockH, BLOCK_DEPTH),
 		new THREE.MeshBasicMaterial({
 			transparent: true,
 			opacity: 0,
@@ -309,11 +297,13 @@ function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 	);
 	hitbox.position.set(x, y, z);
 	const gridNote = exact ? '' : ` · grid ${displayRows}×${displayCols}`;
+	const labelY = options.labelBelow ? y - blockH / 2 - 0.55 : y + blockH / 2 + 0.55;
+	const labelX = options.labelSide === 'right' ? x + blockW / 2 + 0.7 : x;
 	hitbox.userData = {
 		name,
 		kind,
-		w,
-		h,
+		w: blockW,
+		h: blockH,
 		d: BLOCK_DEPTH,
 		baseEmissive: 0.055,
 		shape: `${shape}${gridNote}`,
@@ -323,7 +313,7 @@ function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 	modelGroup.add(hitbox);
 	blockMeshes.push(hitbox);
 	if (options.label !== false) {
-		addLabel(options.labelText || name, x, y + h / 2 + 0.55, z + BLOCK_DEPTH / 2 + 0.04, {
+		addLabel(options.labelText || name, labelX, labelY, z + BLOCK_DEPTH / 2 + 0.04, {
 			kind,
 			major: options.major !== false,
 			key: options.key,
@@ -333,10 +323,10 @@ function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
 }
 
 function addBlock(name, kind, options) {
-	const { x, y, z = 0, w = 4, h = 2.4, major = true, label = true, shape = '', labelText = '' } = options;
+	const { x, y, z = 0, w = 4, h = 2.4, major = true, label = true, shape = '', labelText = '', labelBelow = false, labelSide = 'center' } = options;
 	const color = COLORS[kind];
 	const expandedDims = options.blockDims || options.weightDims;
-	if ((kind === 'weight' || kind === 'processed') && weightRenderMode === 'expanded' && Array.isArray(expandedDims)) {
+	if ((kind === 'weight' || kind === 'processed') && Array.isArray(expandedDims)) {
 		return addExpandedBlock(name, kind, color, x, y, z, w, h, shape, {
 			...options,
 			label,
@@ -344,11 +334,8 @@ function addBlock(name, kind, options) {
 			labelText,
 		});
 	}
-	const cols = options.gridCols ?? THREE.MathUtils.clamp(Math.round(w / 0.7), 2, 10);
-	const rows = options.gridRows ?? THREE.MathUtils.clamp(Math.round(h / 0.7), 2, 10);
 	const material = new THREE.MeshStandardMaterial({
 		color,
-		map: getGridTexture(cols, rows),
 		roughness: 0.52,
 		metalness: 0.06,
 		emissive: new THREE.Color(color),
@@ -369,7 +356,7 @@ function addBlock(name, kind, options) {
 	blockMeshes.push(mesh);
 
 	if (label) {
-		addLabel(labelText || name, x, y + h / 2 + 0.55, z + BLOCK_DEPTH / 2 + 0.04, {
+		addLabel(labelText || name, labelSide === 'right' ? x + w / 2 + 0.7 : x, labelBelow ? y - h / 2 - 0.55 : y + h / 2 + 0.55, z + BLOCK_DEPTH / 2 + 0.04, {
 			kind,
 			major,
 			key: options.key,
@@ -558,247 +545,6 @@ function addTokenRow(letters, y, sectionName, withSection = true) {
 	if (withSection) addSection(sectionName, -47, y + 3.2, y - 3.2, 'left');
 }
 
-function addTransformer(index) {
-	const top = LAYER_TOP - index * LAYER_GAP;
-
-	addBlock('Layer Norm', 'processed', { x: 0, y: top, w: 4, h: 2.2, d: 2.6 });
-	const layerNorm1 = { x: 0, y: top, h: 2.2 };
-
-	// Q / K / V weights and vectors: thin plates separated in z, like the reference.
-	const qkvX = 17;
-	const qkvZ = [6, 0, -6];
-	const qkvNames = ['Q', 'K', 'V'];
-	qkvNames.forEach((name, i) => {
-		addBlock(`${name} Weights`, 'weight', {
-			x: qkvX,
-			y: top - 6,
-			z: qkvZ[i],
-			w: 4.2,
-			h: 3.2,
-			major: false,
-		});
-		addBlock(`${name} vectors`, 'processed', {
-			x: qkvX,
-			y: top - 10.5,
-			z: qkvZ[i],
-			w: 4.2,
-			h: 3.2,
-			major: false,
-		});
-	});
-
-	// Attention matrices, one per head, also separated in z.
-	const headZ = [3, -3];
-	addBlock('Head 1', 'processed', {
-		x: 17.3,
-		y: top - 15,
-		z: headZ[0],
-		w: 5,
-		h: 5,
-		major: false,
-	});
-	addBlock('Head 2', 'processed', {
-		x: 17.3,
-		y: top - 15,
-		z: headZ[1],
-		w: 5,
-		h: 5,
-		major: false,
-	});
-	addLabel('Attention Matrix', 23, top - 15, 1.2, {
-		kind: 'processed',
-		major: true,
-		key: true,
-		centerX: 0,
-		centerY: 0.5,
-	});
-
-	addBlock('Attn Matrix Softmax', 'processed', {
-		x: 17.3,
-		y: top - 19.2,
-		w: 7.5,
-		h: 2.2,
-		d: 0.35,
-		grid: true,
-		major: false,
-	});
-	addBlock('V Output Combined', 'processed', {
-		x: 17.3,
-		y: top - 22.8,
-		w: 4,
-		h: 2.2,
-		d: 1.4,
-		major: false,
-	});
-
-	addBlock('Projection Weights', 'weight', {
-		x: 42,
-		y: top - 15,
-		w: 4,
-		h: 6.5,
-		d: 1.6,
-		major: true,
-		key: true,
-	});
-	addBlock('Projection Bias', 'weight', {
-		x: 42,
-		y: top - 20,
-		w: 2.6,
-		h: 1.2,
-		d: 1.6,
-		major: false,
-	});
-
-	addBlock('Attention Output', 'processed', {
-		x: 0,
-		y: top - 15,
-		w: 4,
-		h: 2.2,
-		d: 2.6,
-		major: true,
-	});
-	addBlock('Attention Residual', 'processed', {
-		x: 0,
-		y: top - 19,
-		w: 4,
-		h: 2,
-		d: 2.6,
-		major: false,
-	});
-
-	addBlock('Layer Norm', 'processed', { x: 0, y: top - 24, w: 4, h: 2.2, d: 2.6 });
-
-	// MLP branch.
-	addBlock('MLP Weights', 'weight', {
-		x: -20,
-		y: top - 29,
-		w: 5,
-		h: 6.5,
-		d: 1.6,
-		major: true,
-		key: true,
-	});
-	addBlock('MLP Bias', 'weight', {
-		x: -20,
-		y: top - 34,
-		w: 3,
-		h: 1.2,
-		d: 1.6,
-		major: false,
-	});
-	addBlock('MLP Activation', 'processed', {
-		x: -7,
-		y: top - 30,
-		w: 5,
-		h: 4.5,
-		d: 1.4,
-		major: true,
-	});
-	addBlock('MLP Projection Weights', 'weight', {
-		x: -20,
-		y: top - 39,
-		w: 5,
-		h: 4.5,
-		d: 1.6,
-		major: true,
-	});
-	addBlock('MLP Projection Bias', 'weight', {
-		x: -24,
-		y: top - 41,
-		w: 2.5,
-		h: 1,
-		d: 1.5,
-		major: false,
-	});
-	addBlock('MLP Result', 'processed', {
-		x: 0,
-		y: top - 36,
-		w: 4,
-		h: 2.2,
-		d: 2.6,
-		major: true,
-	});
-	addBlock('MLP Residual', 'processed', {
-		x: 0,
-		y: top - 40,
-		w: 4,
-		h: 2,
-		d: 2.6,
-		major: false,
-	});
-
-	// Section annotations.
-	addSection(`Transformer ${index + 1}`, -46, top + 2.5, top - LAYER_BOTTOM_OFFSET, 'left');
-	addSection('Self-attention', -31, top - 1, top - 24, 'left');
-	addSection('MLP', -35, top - 26.5, top - 41.5, 'left');
-	addSection('Projection', 49, top - 11.2, top - 20.8, 'right');
-
-	// Flow arrows. Plates are all one unit thick, with the Q/K/V and head
-	// plates separated along z; the arrow paths make that flow legible.
-	const flowZ = 0.8;
-	addArrow([0, top - 1.1, flowZ], [0, top - 13.9, flowZ], COLORS.processed, 0.85);
-	addArrow([0, top - 16.1, flowZ], [0, top - 18, flowZ], COLORS.processed, 0.75);
-	addArrow([0, top - 20, flowZ], [0, top - 22.9, flowZ], COLORS.processed, 0.75);
-	addArrow([0, top - 25.1, flowZ], [0, top - 34.9, flowZ], COLORS.processed, 0.7);
-	addArrow([0, top - 37.1, flowZ], [0, top - 39, flowZ], COLORS.processed, 0.7);
-
-	qkvNames.forEach((_, i) => {
-		const z = qkvZ[i] + 0.7;
-		addArrow([2, top - 0.2, flowZ], [15.3, top - 4.4, z], COLORS.flow, 0.8);
-		addArrow([qkvX, top - 7.6, z], [qkvX, top - 8.9, z], COLORS.flow, 0.82);
-		const targetHead = i === 0 ? headZ[0] : i === 2 ? headZ[1] : 0;
-		addArrow([qkvX, top - 12.1, z], [17.3, top - 12.5, targetHead + 0.7], COLORS.flow, 0.78);
-	});
-	headZ.forEach((z) => {
-		addArrow([17.3, top - 17.5, z + 0.7], [17.3, top - 18.1, flowZ], COLORS.flow, 0.78);
-	});
-	addArrow([17.3, top - 20.3, flowZ], [17.3, top - 21.7, flowZ], COLORS.flow, 0.78);
-	addArrow([17.3, top - 22.8, flowZ], [40, top - 19.1, flowZ], COLORS.flow, 0.72);
-	addArrow([40, top - 19.1, flowZ], [2.2, top - 15, flowZ], COLORS.flow, 0.78);
-
-	addArrow([-2, top - 24, flowZ], [-17.2, top - 27.5, flowZ], COLORS.flow, 0.78);
-	addArrow([-2, top - 24, flowZ], [-4.5, top - 28, flowZ], COLORS.flow, 0.78);
-	addArrow([-20, top - 32.3, flowZ], [-20, top - 36.6, flowZ], COLORS.flow, 0.78);
-	addArrow([-7, top - 32.3, flowZ], [-17.2, top - 36.8, flowZ], COLORS.flow, 0.72);
-	addArrow([-17.2, top - 39, flowZ], [0, top - 35.2, flowZ], COLORS.flow, 0.78);
-
-}
-
-function buildModel() {
-	addTokenRow('CBABBC', 65, 'Tokens');
-
-	addBlock('Token Embed', 'weight', { x: -9, y: 58, w: 7.5, h: 3, d: 3 });
-	addBlock('Position Embed', 'weight', { x: 9, y: 58, w: 7.5, h: 3, d: 3 });
-	addBlock('Input Embed', 'processed', { x: 0, y: 52.5, w: 7.5, h: 3, d: 3 });
-	addSection('Embedding', -47, 60.5, 51.5, 'left');
-
-	addArrow([0, 63.5, 0.8], [-9, 59.8, 0.8], COLORS.flow, 0.78);
-	addArrow([0, 63.5, 0.8], [9, 59.8, 0.8], COLORS.flow, 0.78);
-	addArrow([-9, 56.5, 0.8], [-1.5, 54.1, 0.8], COLORS.flow, 0.78);
-	addArrow([9, 56.5, 0.8], [1.5, 54.1, 0.8], COLORS.flow, 0.78);
-	addArrow([0, 51, 0.8], [0, 45.1, 0.8], COLORS.processed, 0.85);
-
-	addTransformer(0);
-	addArrow([0, LAYER_TOP - 41, 0.8], [0, LAYER_TOP - LAYER_GAP + 1.1, 0.8], COLORS.processed, 0.8);
-	addTransformer(1);
-
-	const secondTop = LAYER_TOP - LAYER_GAP;
-	addArrow([0, secondTop - 41, 0.8], [0, -46.1, 0.8], COLORS.processed, 0.8);
-
-	addBlock('Layer Norm', 'processed', { x: 0, y: -47, w: 4, h: 2.2, d: 2.6, major: true });
-	addBlock('LM Head Weights', 'weight', { x: 0, y: -51.5, w: 10, h: 4, d: 3, key: true });
-	addBlock('Logits', 'processed', { x: 0, y: -57.8, w: 9, h: 3, d: 3 });
-	addBlock('Logits Softmax', 'processed', { x: 0, y: -62, w: 7.5, h: 2.2, d: 3 });
-
-	addArrow([0, -48.1, 0.8], [0, -49.4, 0.8], COLORS.processed, 0.8);
-	addArrow([0, -53.5, 0.8], [0, -54.9, 0.8], COLORS.processed, 0.8);
-	addArrow([0, -59.3, 0.8], [0, -60.9, 0.8], COLORS.processed, 0.8);
-	addArrow([0, -63.1, 0.8], [0, -65.5, 0.8], COLORS.processed, 0.8);
-
-	addTokenRow('ABBBCC', -67, 'Output', false);
-	addSection('Output', -47, -44, -70, 'left');
-}
-
 function setPanelStatus(message, isError = false) {
 	if (!panelStatus) return;
 	panelStatus.textContent = message;
@@ -841,17 +587,6 @@ function finalizeBuild() {
 	showModelCard();
 	resize();
 }
-
-function renderNanoGpt() {
-	currentSpec = null;
-	clearScene();
-	viewBounds = new THREE.Box3(new THREE.Vector3(-64, -72, -12), new THREE.Vector3(78, 82, 12));
-	buildModel();
-	updateModelCard('nano-gpt', ['n_params = 85,584', '2 layers · 2 heads · 16 channels']);
-	finalizeBuild();
-	setPanelStatus('nano-gpt demo loaded. Paste a config.json to replace it.');
-}
-
 
 function pickNumber(...values) {
 	for (const value of values) {
@@ -928,6 +663,7 @@ function normalizeConfig(raw) {
 		ropeParams && ropeParams.full_attention ? ropeParams.full_attention.partial_rotary_factor : undefined,
 		cfg.partial_rotary_factor
 	);
+	const params = pickNumber(raw.n_params, raw.num_parameters, cfg.n_params, cfg.num_parameters);
 	const vision = raw.vision_config && typeof raw.vision_config === 'object' ? raw.vision_config : null;
 	const audio = raw.audio_config && typeof raw.audio_config === 'object' ? raw.audio_config : null;
 	const titleMap = {
@@ -961,6 +697,7 @@ function normalizeConfig(raw) {
 	return {
 		title,
 		architecture,
+		params,
 		modelType,
 		layers,
 		hidden,
@@ -996,10 +733,10 @@ function normalizeConfig(raw) {
 }
 
 function architectureStats(spec) {
-	const stats = [
-		`${spec.layers} layers · ${spec.heads} Q heads · ${spec.kvHeads} KV heads`,
-		`${fmtNumber(spec.hidden)} hidden · ${fmtNumber(spec.vocab)} vocab`,
-	];
+	const stats = [];
+	if (typeof spec.params === 'number') stats.push(`n_params = ${fmtNumber(spec.params)}`);
+	stats.push(`${spec.layers} layers · ${spec.heads} Q heads · ${spec.kvHeads} KV heads`);
+	stats.push(`${fmtNumber(spec.hidden)} hidden · ${fmtNumber(spec.vocab)} vocab`);
 	if (spec.slidingLayers && spec.fullLayers) stats.push(spec.layerPattern);
 	else if (spec.multimodal) stats.push('text backbone · vision + audio');
 	return stats;
@@ -1016,61 +753,6 @@ function parseConfigText(text) {
 	return normalizeConfig(raw);
 }
 
-function addBackdrop(x, y, z, w, h) {
-	const geometry = new THREE.BoxGeometry(w, h, 0.3);
-	const material = new THREE.MeshBasicMaterial({ color: 0xdce8ff, transparent: true, opacity: 0.3, depthWrite: false });
-	const mesh = new THREE.Mesh(geometry, material);
-	mesh.position.set(x, y, z);
-	mesh.renderOrder = -1;
-	modelGroup.add(mesh);
-	const outlineGeometry = new THREE.EdgesGeometry(geometry);
-	const outline = new THREE.LineSegments(
-		outlineGeometry,
-		new THREE.LineBasicMaterial({ color: 0x9bb6e5, transparent: true, opacity: 0.55 })
-	);
-	outline.position.copy(mesh.position);
-	outline.renderOrder = -1;
-	modelGroup.add(outline);
-}
-
-function addVectorRow(name, labelText, kind, x, y, z, count, shape, key = true, vectorDim = null) {
-	if (weightRenderMode === 'expanded' && vectorDim) {
-		addBlock(name, kind, {
-			x,
-			y,
-			z,
-			w: 8.5,
-			h: 2.2,
-			shape,
-			blockDims: [count, vectorDim],
-			labelText,
-			major: true,
-			key,
-		});
-		return;
-	}
-	const spacing = 1.45;
-	const width = 1.2;
-	const height = 2.2;
-	const startX = x - ((count - 1) * spacing) / 2;
-	for (let i = 0; i < count; i++) {
-		addBlock(name, kind, {
-			x: startX + i * spacing,
-			y,
-			z,
-			w: width,
-			h: height,
-			label: false,
-			shape,
-		});
-	}
-	addLabel(labelText || name, x, y + height / 2 + 0.45, z + 0.6, {
-		kind,
-		major: true,
-		key,
-	});
-}
-
 function addOp(text, x, y, z = 0.8) {
 	const element = document.createElement('div');
 	element.className = 'llm-op';
@@ -1082,7 +764,8 @@ function addOp(text, x, y, z = 0.8) {
 }
 
 function buildArchitectureScene(spec) {
-	const flowZ = 0.8;
+	const flowZ = CUBE_SIZE * 0.5 + 0.03;
+	const layerCount = layerMode === 'expanded' ? spec.layers : 1;
 	const hidden = spec.hidden;
 	const qDim = spec.qDim;
 	const kvDim = spec.kvDim;
@@ -1091,51 +774,93 @@ function buildArchitectureScene(spec) {
 	const kvWeightShape = `${fmtNumber(hidden)} × ${fmtNumber(kvDim)}`;
 	const qVectorShape = `6 × ${fmtNumber(qDim)}`;
 	const kvVectorShape = `6 × ${fmtNumber(kvDim)}`;
-	const matrixShape = `6 × 6 · ${spec.heads} heads · QK-Norm · RoPE`;
+	const attentionExtras = [spec.hasQkNorm ? 'QK-Norm' : null, spec.hasRope ? 'RoPE' : null].filter(Boolean).join(' · ');
+	const matrixShape = `6 × 6 · ${spec.heads} heads${attentionExtras ? ` · ${attentionExtras}` : ''}`;
 	const projectionShape = `${fmtNumber(qDim)} × ${fmtNumber(hidden)}`;
 	const mlpUpShape = `${fmtNumber(hidden)} × ${fmtNumber(spec.intermediate)}`;
 	const mlpDownShape = `${fmtNumber(spec.intermediate)} × ${fmtNumber(hidden)}`;
 	const outputShape = `${fmtNumber(hidden)} × ${fmtNumber(spec.vocab)}`;
-	const ropeShape = spec.partialRope ? `partial ${Math.round(spec.partialRope * 100)}%` : 'rotary';
 
-	// Input sequence and token lookup.
-	addTokenRow('012345', 77, 'Input');
-	addBlock('Token Embedding', 'weight', {
-		x: 0,
-		y: 70,
+	const ranks = [];
+	const allNodes = [];
+
+	function addRank(nodes) {
+		const rank = { nodes };
+		ranks.push(rank);
+		for (const node of nodes) allNodes.push(node);
+		return rank;
+	}
+
+	function blockNode(id, name, kind, options = {}) {
+		const dims = options.blockDims || options.weightDims;
+		const node = {
+			...options,
+			id,
+			name,
+			kind,
+			type: 'block',
+			labelSpace: options.labelSpace ?? 1.8,
+		};
+		if (Array.isArray(dims)) {
+			const grid = gridForDims(dims[0], dims[1]);
+			const aspect = grid.w / grid.h;
+			const area = Math.max(grid.w * grid.h, weightArea(dims[0], dims[1]));
+			node.w = Math.sqrt(area * aspect);
+			node.h = Math.sqrt(area / aspect);
+		}
+		return node;
+	}
+
+	function vectorNode(id, name, labelText, kind, count, vectorDim, shape, key = true) {
+		const dims = [count, vectorDim];
+		const node = {
+			id,
+			name,
+			labelText,
+			kind,
+			type: 'vector',
+			count,
+			vectorDim,
+			shape,
+			key,
+			labelSpace: 1.8,
+		};
+		const grid = gridForDims(dims[0], dims[1]);
+		const aspect = grid.w / grid.h;
+		const area = Math.max(grid.w * grid.h, weightArea(dims[0], dims[1]));
+		node.w = Math.sqrt(area * aspect);
+		node.h = Math.sqrt(area / aspect);
+		return node;
+	}
+
+	function tokenNode(id, letters) {
+		return {
+			id,
+			type: 'tokens',
+			letters,
+			w: (letters.length - 1) * 3.4 + 2.7,
+			h: 2.2,
+			labelSpace: 0.9,
+		};
+	}
+
+	const inputNode = tokenNode('input', '012345');
+	const embedNode = blockNode('embed', 'Token Embedding', 'weight', {
 		w: 18,
 		h: 4,
 		shape: `${fmtNumber(spec.vocab)} × ${fmtNumber(hidden)}`,
 		weightDims: [spec.vocab, hidden],
 		key: true,
 	});
-	addVectorRow('Token Vectors', 'Token Vectors', 'processed', 0, 64, 0, 6, `6 × ${fmtNumber(hidden)}`, true, hidden);
-
-	addSection('Embedding', -50, 70.5, 62, 'left');
-	addSection(`Transformer ×${spec.layers}`, -50, 58, 0, 'left');
-	addSection('MLP', -40, 32, 18, 'left');
-	addSection('Output', -50, 0, -37, 'left');
-	addLabel(spec.layerPattern, -50, 2.4, 0.5, {
-		section: true,
-		centerX: 1,
-		centerY: 0.5,
-	});
-
-	// Pre-attention normalization.
-	addBlock(`Pre-${spec.normName} 1`, 'processed', {
-		x: 0,
-		y: 58,
+	const tokensNode = vectorNode('tokens', 'Token Vectors', 'Token Vectors', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
+	const pre1Node = blockNode('pre1', `Pre-${spec.normName} 1`, 'processed', {
 		w: 10,
 		h: 2.6,
 		shape: `${fmtNumber(hidden)}`,
 		blockDims: [6, hidden],
 		key: true,
 	});
-
-	// Q / K / V projections and per-token vectors.
-	addBlock('Q Weights', 'weight', {
-		x: 18,
-		y: 52,
+	const wqNode = blockNode('wq', 'Q Weights', 'weight', {
 		w: 7,
 		h: 6,
 		shape: qWeightShape,
@@ -1143,9 +868,7 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_Q',
 		key: true,
 	});
-	addBlock('K Weights', 'weight', {
-		x: 27,
-		y: 52,
+	const wkNode = blockNode('wk', 'K Weights', 'weight', {
 		w: 7,
 		h: 6,
 		shape: kvWeightShape,
@@ -1153,9 +876,7 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_K',
 		key: true,
 	});
-	addBlock('V Weights', 'weight', {
-		x: 36,
-		y: 52,
+	const wvNode = blockNode('wv', 'V Weights', 'weight', {
 		w: 7,
 		h: 6,
 		shape: kvWeightShape,
@@ -1163,41 +884,28 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_V',
 		key: true,
 	});
-	addVectorRow('Q Vectors', 'Q', 'processed', 18, 45, 0, 6, qVectorShape, true, qDim);
-	addVectorRow('K Vectors', 'K', 'processed', 27, 45, 0, 6, kvVectorShape, true, kvDim);
-	addVectorRow('V Vectors', 'V', 'processed', 36, 45, 0, 6, kvVectorShape, true, kvDim);
-
-	addOp('QK-Norm · RoPE', -40, 44, 0.8);
-
-	// Attention scores and weighted values.
-	addBlock('Attention Matrix', 'processed', {
-		x: 27,
-		y: 36,
+	const qNode = vectorNode('q', 'Q Vectors', 'Q', 'processed', 6, qDim, qVectorShape);
+	const kNode = vectorNode('k', 'K Vectors', 'K', 'processed', 6, kvDim, kvVectorShape);
+	const vNode = vectorNode('v', 'V Vectors', 'V', 'processed', 6, kvDim, kvVectorShape);
+	const attnNode = blockNode('attn', 'Attention Matrix', 'processed', {
 		w: 10,
 		h: 7,
 		shape: matrixShape,
 		labelText: 'QKᵀ/√d',
 		blockDims: [6, 6],
-		gridCols: 6,
-		gridRows: 6,
 		key: true,
+		labelSide: 'right',
 	});
-	addBlock('Attention Softmax', 'processed', {
-		x: 27,
-		y: 30,
+	const softmaxNode = blockNode('softmax', 'Attention Softmax', 'processed', {
 		w: 8,
 		h: 3,
 		shape: matrixShape,
 		labelText: 'softmax',
 		blockDims: [6, 6],
-		gridCols: 6,
-		gridRows: 6,
 		key: true,
 	});
-	addVectorRow('V Weighted', 'A · V', 'processed', 40, 30, 0, 6, qVectorShape, true, qDim);
-	addBlock('Output Projection', 'weight', {
-		x: 48,
-		y: 38,
+	const vweightedNode = vectorNode('vweighted', 'V Weighted', 'A · V', 'processed', 6, qDim, qVectorShape);
+	const oprojNode = blockNode('oproj', 'Output Projection', 'weight', {
 		w: 7,
 		h: 7,
 		shape: projectionShape,
@@ -1205,33 +913,22 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_O',
 		key: true,
 	});
-
-	// Residual and second normalization.
-	addVectorRow('Attention Output', 'Attention Output', 'processed', 0, 51, 0, 6, `6 × ${fmtNumber(hidden)}`, true, hidden);
-	addOp('+', 0, 48.1);
-	addBlock(`Post-${spec.normName} 1`, 'processed', {
-		x: 0,
-		y: 39,
+	const attnoutNode = vectorNode('attnout', 'Attention Output', 'Attention Output', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
+	const post1Node = blockNode('post1', `Post-${spec.normName} 1`, 'processed', {
 		w: 10,
 		h: 2.6,
 		shape: `${fmtNumber(hidden)}`,
 		blockDims: [6, hidden],
 		key: true,
 	});
-	addBlock(`Pre-${spec.normName} 2`, 'processed', {
-		x: 0,
-		y: 33,
+	const pre2Node = blockNode('pre2', `Pre-${spec.normName} 2`, 'processed', {
 		w: 10,
 		h: 2.6,
 		shape: `${fmtNumber(hidden)}`,
 		blockDims: [6, hidden],
 		key: true,
 	});
-
-	// MLP branch.
-	addBlock('MLP Up', 'weight', {
-		x: -28,
-		y: 29,
+	const wupNode = blockNode('wup', 'MLP Up', 'weight', {
 		w: 9,
 		h: 6,
 		shape: mlpUpShape,
@@ -1239,10 +936,8 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_up',
 		key: true,
 	});
-	addVectorRow('MLP Activation', 'GELU', 'processed', -14, 29, 0, 6, `6 × ${fmtNumber(spec.intermediate)}`, true, spec.intermediate);
-	addBlock('MLP Down', 'weight', {
-		x: -28,
-		y: 20,
+	const actNode = vectorNode('act', 'MLP Activation', spec.activation, 'processed', 6, spec.intermediate, `6 × ${fmtNumber(spec.intermediate)}`);
+	const wdownNode = blockNode('wdown', 'MLP Down', 'weight', {
 		w: 9,
 		h: 6,
 		shape: mlpDownShape,
@@ -1250,46 +945,22 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_down',
 		key: true,
 	});
-	addVectorRow('MLP Result', 'MLP Result', 'processed', 0, 24, 0, 6, `6 × ${fmtNumber(hidden)}`, true, hidden);
-	addOp('+', 0, 21.1);
-	addBlock(`Post-${spec.normName} 2`, 'processed', {
-		x: 0,
-		y: 12,
+	const mlpResultNode = vectorNode('mlpresult', 'MLP Result', 'MLP Result', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
+	const post2Node = blockNode('post2', `Post-${spec.normName} 2`, 'processed', {
 		w: 10,
 		h: 2.6,
 		shape: `${fmtNumber(hidden)}`,
 		blockDims: [6, hidden],
 		key: true,
 	});
-
-	// Gemma-style per-layer input.
-	addVectorRow('Per-Layer Add', 'Per-Layer Add', 'processed', 0, 6, 0, 6, `6 × ${fmtNumber(hidden)}`, true, hidden);
-	if (spec.hasPerLayer) {
-		addBlock('Per-Layer Embedding', 'weight', {
-			x: 27,
-			y: 8,
-			w: 10,
-			h: 4,
-			shape: `${fmtNumber(spec.perLayerVocab)} × ${fmtNumber(spec.perLayerHidden)}`,
-			weightDims: [spec.perLayerVocab, spec.perLayerHidden],
-			key: true,
-		});
-		addOp('⊕ layer', 0, 9.1);
-	}
-
-	// Output path.
-	addBlock(`Final ${spec.normName}`, 'processed', {
-		x: 0,
-		y: -4,
+	const finalNode = blockNode('final', `Final ${spec.normName}`, 'processed', {
 		w: 10,
 		h: 2.6,
 		shape: `${fmtNumber(hidden)}`,
 		blockDims: [6, hidden],
 		key: true,
 	});
-	addBlock(spec.tie ? 'Tied Output Head' : 'Output Head', 'weight', {
-		x: 0,
-		y: -12,
+	const headNode = blockNode('head', spec.tie ? 'Tied Output Head' : 'Output Head', 'weight', {
 		w: 16,
 		h: 5,
 		shape: `${outputShape}${spec.tie ? ' · tied' : ''}`,
@@ -1297,18 +968,14 @@ function buildArchitectureScene(spec) {
 		labelText: 'W_vocabᵀ',
 		key: true,
 	});
-	addBlock('Logits', 'processed', {
-		x: 0,
-		y: -19,
+	const logitsNode = blockNode('logits', 'Logits', 'processed', {
 		w: 12,
 		h: 4,
 		shape: `${fmtNumber(spec.vocab)}`,
 		blockDims: [6, spec.vocab],
 		key: true,
 	});
-	addBlock('Output Softmax', 'processed', {
-		x: 0,
-		y: -25,
+	const outsoftmaxNode = blockNode('outsoftmax', 'Output Softmax', 'processed', {
 		w: 10,
 		h: 3,
 		shape: 'vocab distribution',
@@ -1316,35 +983,27 @@ function buildArchitectureScene(spec) {
 		blockDims: [6, spec.vocab],
 		key: true,
 	});
-	addTokenRow('......', -32, 'Output', false);
+	const outputNode = tokenNode('output', '......');
 
-	// Data-flow arrows.
-	addArrow([0, 75.8, flowZ], [0, 72.2, flowZ], COLORS.processed, 0.85);
-	addArrow([0, 67.9, flowZ], [0, 65.2, flowZ], COLORS.processed, 0.85);
-	addArrow([0, 62.9, flowZ], [0, 59.4, flowZ], COLORS.processed, 0.85);
-	addArrow([5, 58, flowZ], [14.5, 53.2, flowZ], COLORS.flow, 0.8);
-	addArrow([5, 58, flowZ], [23.5, 53.2, flowZ], COLORS.flow, 0.8);
-	addArrow([5, 58, flowZ], [32.5, 53.2, flowZ], COLORS.flow, 0.8);
-	addArrow([18, 49, flowZ], [18, 46.2, flowZ], COLORS.flow, 0.75);
-	addArrow([27, 49, flowZ], [27, 46.2, flowZ], COLORS.flow, 0.75);
-	addArrow([36, 49, flowZ], [36, 46.2, flowZ], COLORS.flow, 0.75);
-	addArrow([18, 45, flowZ], [24, 39.6, flowZ], COLORS.flow, 0.7);
-	addArrow([27, 45, flowZ], [27, 39.6, flowZ], COLORS.flow, 0.75);
-	addArrow([36, 45, flowZ], [31, 39.6, flowZ], COLORS.flow, 0.7);
-	addArrow([27, 32.5, flowZ], [27, 31.7, flowZ], COLORS.flow, 0.7);
-	addArrow([31, 30, flowZ], [35.5, 30, flowZ], COLORS.flow, 0.7);
-	addArrow([40, 30, flowZ], [44.5, 37.5, flowZ], COLORS.flow, 0.7);
-	addArrow([48, 38, flowZ], [5, 51, flowZ], COLORS.flow, 0.7);
-	addArrow([0, 51, flowZ], [0, 48.2, flowZ], COLORS.processed, 0.8);
-	addArrow([0, 47.5, flowZ], [0, 40.3, flowZ], COLORS.processed, 0.8);
-	addArrow([0, 37.7, flowZ], [0, 34.3, flowZ], COLORS.processed, 0.8);
-	addArrow([-5, 33, flowZ], [-23.5, 31.5, flowZ], COLORS.flow, 0.75);
-	addArrow([-23.5, 29, flowZ], [-17.5, 29, flowZ], COLORS.flow, 0.7);
-	addArrow([-14, 29, flowZ], [-23.5, 24, flowZ], COLORS.flow, 0.7);
-	addArrow([-23.5, 20, flowZ], [-5, 24, flowZ], COLORS.flow, 0.7);
-	addArrow([0, 24, flowZ], [0, 21.2, flowZ], COLORS.processed, 0.8);
-	addArrow([0, 20.7, flowZ], [0, 13.3, flowZ], COLORS.processed, 0.8);
-	addArrow([0, 10.7, flowZ], [0, 7.2, flowZ], COLORS.processed, 0.8);
+	const inputRank = addRank([inputNode]);
+	const embedRank = addRank([embedNode]);
+	const tokenRank = addRank([tokensNode]);
+	const pre1Rank = addRank([pre1Node]);
+	const qkvWRank = addRank([wqNode, wkNode, wvNode]);
+	const qkvVRank = addRank([qNode, kNode, vNode]);
+	const attnRank = addRank([attnNode]);
+	const softmaxRank = addRank([softmaxNode]);
+	const vweightedRank = addRank([vweightedNode]);
+	const oprojRank = addRank([oprojNode]);
+	const attnoutRank = addRank([attnoutNode]);
+	const post1Rank = addRank([post1Node]);
+	const pre2Rank = addRank([pre2Node]);
+	const mlpRank = addRank([wupNode, actNode, wdownNode]);
+	const mlpResultRank = addRank([mlpResultNode]);
+	const post2Rank = addRank([post2Node]);
+	let perLayerRank = null;
+	let perembedNode = null;
+	let perlayerNode = null;
 	if (spec.hasPerLayer) {
 		perembedNode = blockNode('perembed', 'Per-Layer Embedding', 'weight', {
 			w: 10,
@@ -2546,12 +2205,16 @@ function renderArchitecture(spec) {
 	currentView = 'architecture';
 	document.body.classList.remove('llm-skeleton-active');
 	clearScene();
-	viewBounds = new THREE.Box3(new THREE.Vector3(-72, -45, -16), new THREE.Vector3(64, 100, 16));
 	buildArchitectureScene(spec);
+	const contentBounds = new THREE.Box3().setFromObject(modelGroup);
+	if (!contentBounds.isEmpty()) {
+		viewBounds.copy(contentBounds).expandByScalar(4);
+		viewBounds.max.y += 22;
+	}
 	updateModelCard(spec.title, architectureStats(spec));
 	finalizeBuild();
 	setPanelStatus(
-		`Rendered ${spec.title} · ${spec.layers} layers · ${fmtNumber(spec.hidden)} hidden${spec.multimodal ? ' · text backbone' : ''}.`
+		`Rendered ${spec.title} · ${spec.layers} layers · ${fmtNumber(spec.hidden)} hidden${spec.multimodal ? ' · text backbone' : ''}${layerMode === 'expanded' ? ` · all ${spec.layers} layers shown` : ''}.`
 	);
 }
 
@@ -2568,8 +2231,11 @@ function configureCamera() {
 	const direction = new THREE.Vector3(1.1, 0.35, 0.9).normalize();
 	camera.position.copy(center).add(direction.multiplyScalar(distance));
 	controls.target.copy(center);
-	controls.minDistance = distance * 0.08;
+	controls.minDistance = distance * 0.01;
 	controls.maxDistance = distance * 2.8;
+	camera.near = Math.max(0.05, distance * 0.0003);
+	camera.far = Math.max(3000, distance * 6);
+	camera.updateProjectionMatrix();
 	controls.update();
 	initialDistance = distance;
 	hasInteracted = false;
@@ -2603,7 +2269,7 @@ function setHovered(mesh) {
 	if (hovered) {
 		const material = hovered.userData.visualMaterial || hovered.material;
 		const visual = hovered.userData.visualMesh || hovered;
-		material.emissiveIntensity = hovered.userData.baseEmissive;
+		material.emissiveIntensity = Number.isFinite(hovered.userData.baseEmissive) ? hovered.userData.baseEmissive : 0;
 		visual.scale.setScalar(1);
 	}
 	hovered = mesh;
@@ -2932,7 +2598,14 @@ if (themeToggle) {
 
 let savedTheme = 'dark';
 try {
-	renderNanoGpt();
+	const stored = localStorage.getItem('llm-theme');
+	if (stored === 'light' || stored === 'dark') savedTheme = stored;
+} catch (error) {
+	// Ignore storage access failures.
+}
+applyTheme(savedTheme, false);
+
+async function start() {
 	window.addEventListener('resize', resize);
 	if (typeof ResizeObserver !== 'undefined') {
 		new ResizeObserver(resize).observe(stage);
@@ -2949,3 +2622,5 @@ try {
 		loading.classList.add('is-error');
 	}
 }
+
+start();
