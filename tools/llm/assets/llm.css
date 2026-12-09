@@ -1,8 +1,6 @@
 /* LLM visualizer page */
 
 .llm-page{
-<<<<<<< Updated upstream:assets/llm/llm.css
-=======
 	--llm-weight-color: #111827;
 	--llm-processed-color: #8e99a8;
 	--llm-flow-color: #7b8798;
@@ -16,7 +14,6 @@
 	--llm-token-color: #174b2b;
 	--llm-skeleton-weight-accent: #b45309;
 	--llm-skeleton-processed-accent: #0369a1;
->>>>>>> Stashed changes:tools/llm/assets/llm.css
 	height: 100vh;
 	height: 100dvh;
 	overflow: hidden;
@@ -460,17 +457,12 @@
 	position: absolute;
 	top: 18px;
 	left: 50%;
-<<<<<<< Updated upstream:assets/llm/llm.css
-	z-index: 4;
-	padding: 8px 18px 9px;
-=======
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 6px;
 	max-width: calc(100% - 32px);
->>>>>>> Stashed changes:tools/llm/assets/llm.css
 	transform: translateX(-50%);
 	pointer-events: none;
 }
@@ -562,13 +554,8 @@
 
 .llm-tooltip{
 	position: absolute;
-<<<<<<< Updated upstream:assets/llm/llm.css
-	z-index: 6;
-	max-width: 220px;
-=======
 	z-index: 30;
 	max-width: 340px;
->>>>>>> Stashed changes:tools/llm/assets/llm.css
 	padding: 6px 9px 7px;
 	border-radius: 5px;
 	background: rgba(28, 37, 52, 0.94);
@@ -838,8 +825,6 @@
 		font-size: 9px;
 	}
 }
-<<<<<<< Updated upstream:assets/llm/llm.css
-=======
 
 /* --- Theme toggle ------------------------------------------------ */
 
@@ -1370,4 +1355,3 @@
 }
 
 
->>>>>>> Stashed changes:tools/llm/assets/llm.css

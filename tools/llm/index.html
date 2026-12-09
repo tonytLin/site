@@ -32,15 +32,11 @@
 				<div id="header_container">
 					<header>
 						<nav id="main_nav" aria-label="Main">
-<<<<<<< Updated upstream:llm/index.html
-                            <a href="/projects/">Tools</a>
-=======
                             <a href="/tools/">Tools</a>
                             <button class="llm-theme-toggle" id="llm-theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode" aria-pressed="true">
 								<span class="llm-theme-toggle-icon" aria-hidden="true">☀</span>
 								<span class="llm-theme-toggle-label">Light</span>
 							</button>
->>>>>>> Stashed changes:tools/llm/index.html
                             <a class="nav_github" href="https://github.com/tonytLin/tonytLin.github.io" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository">
 								<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
 									<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
@@ -53,35 +49,6 @@
 					<main id="main">
 						<h1 class="sr-only">LLM Visualizer</h1>
 						<div id="llm-stage">
-<<<<<<< Updated upstream:llm/index.html
-							<aside class="llm-panel" id="llm-panel" aria-label="Architecture input">
-								<div class="llm-panel-header">
-									<div class="llm-panel-heading">
-										<span class="llm-panel-kicker">Model source</span>
-										<h2 class="llm-panel-title">Architecture</h2>
-									</div>
-									<button class="llm-panel-toggle" id="llm-panel-toggle" type="button" aria-expanded="true" aria-controls="llm-panel-body" aria-label="Minimize architecture panel" title="Minimize architecture panel">
-										<span class="llm-panel-toggle-icon" aria-hidden="true">‹</span>
-									</button>
-								</div>
-								<div class="llm-panel-rail" aria-hidden="true">Architecture</div>
-								<div class="llm-panel-body" id="llm-panel-body">
-									<label class="llm-panel-label" for="llm-spec">Architecture spec</label>
-									<textarea class="llm-panel-textarea" id="llm-spec" spellcheck="false" aria-describedby="llm-panel-note" placeholder="Paste a Hugging Face config.json here…"></textarea>
-									<div class="llm-panel-actions">
-										<button class="llm-panel-button" id="llm-visualize" type="button">Visualize</button>
-										<button class="llm-panel-button llm-panel-button--secondary" id="llm-demo" type="button">nano-gpt demo</button>
-									</div>
-									<div class="llm-weight-mode" role="group" aria-label="Weight detail">
-										<span class="llm-weight-mode-label">Weight detail</span>
-										<div class="llm-weight-mode-buttons">
-											<button class="llm-weight-mode-button is-active" id="llm-weights-compact" type="button" aria-pressed="true" title="Draw each weight matrix as a single gridded slab">Compact</button>
-											<button class="llm-weight-mode-button" id="llm-weights-expanded" type="button" aria-pressed="false" title="Draw each weight matrix as tiled blocks; very large matrices are capped">Expanded</button>
-										</div>
-									</div>
-									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">nano-gpt demo loaded. Paste a config.json to replace it.</p>
-									<p class="llm-panel-note" id="llm-panel-note">Paste a Hugging Face <code>config.json</code>. Expanded weight grids are capped at 512 displayed cells per matrix; dimensions stay in tooltips.</p>
-=======
 							<aside class="llm-panel" id="llm-panel" aria-label="Data-flow skeleton input">
 								<div class="llm-panel-header">
 									<div class="llm-panel-heading">
@@ -108,24 +75,15 @@
 									</div>
 									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">Loading nano-gpt skeleton…</p>
 									<p class="llm-panel-note" id="llm-panel-note">Skeletons contain operations, tensor shapes, and edges only. Fixed weights and activations are shape-only blocks; there are no tensor values, tokenizer, heatmaps, or final inference result.</p>
->>>>>>> Stashed changes:tools/llm/index.html
 								</div>
 							</aside>
 							<div id="llm-viewport" class="llm-viewport" aria-label="Interactive 3D visualization of the nano-gpt transformer architecture">
 
 							<div class="llm-loading" id="llm-loading">Loading visualization…</div>
-<<<<<<< Updated upstream:llm/index.html
-							<div class="llm-model-card" id="llm-model-card">
-								<div class="llm-model-title">nano-gpt</div>
-								<div class="llm-model-stats">
-									<span>n_params = 85,584</span>
-									<span>2 layers · 2 heads · 16 channels</span>
-=======
 							<div class="llm-head-stack">
 								<div class="llm-model-card" id="llm-model-card">
 									<div class="llm-model-title">Loading…</div>
 									<div class="llm-model-stats"></div>
->>>>>>> Stashed changes:tools/llm/index.html
 								</div>
 							</div>
 							<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
@@ -133,11 +91,6 @@
 							<div class="llm-credit">
 								Inspired by <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">Brendan Bycroft’s LLM Visualization</a>
 							</div>
-<<<<<<< Updated upstream:llm/index.html
-							<div class="llm-legend" aria-label="Colour legend">
-								<span><i class="llm-dot llm-dot--weight"></i>Fixed Weights</span>
-								<span><i class="llm-dot llm-dot--processed"></i>Processing</span>
-=======
 							<div class="llm-legend llm-skeleton-legend" aria-label="Skeleton section legend">
 								<span><i class="llm-dot llm-dot--embedding"></i>Embedding</span>
 								<span><i class="llm-dot llm-dot--attention"></i>Attention</span>
@@ -145,7 +98,6 @@
 								<span><i class="llm-dot llm-dot--output"></i>Output</span>
 								<span><i class="llm-dot llm-dot--weight"></i>Fixed weights</span>
 								<span><i class="llm-dot llm-dot--residual"></i>Residual</span>
->>>>>>> Stashed changes:tools/llm/index.html
 							</div>
 							<div class="llm-hint"><span class="llm-hint-desktop">Drag to pan · Middle-drag to rotate · Scroll to zoom</span><span class="llm-hint-mobile">Drag to pan · Pinch to zoom · Tap a tile</span></div>
 							<noscript>

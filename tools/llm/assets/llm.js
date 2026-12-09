@@ -10,11 +10,6 @@ const modelCard = document.getElementById('llm-model-card');
 const panel = document.getElementById('llm-panel');
 const panelToggle = document.getElementById('llm-panel-toggle');
 const panelToggleIcon = panelToggle ? panelToggle.querySelector('.llm-panel-toggle-icon') : null;
-<<<<<<< Updated upstream:assets/llm/llm.js
-const specInput = document.getElementById('llm-spec');
-const visualizeButton = document.getElementById('llm-visualize');
-const demoButton = document.getElementById('llm-demo');
-=======
 const themeToggle = document.getElementById('llm-theme-toggle');
 const nanoSampleButton = document.getElementById('llm-load-nano');
 const gemmaSampleButton = document.getElementById('llm-load-gemma');
@@ -26,7 +21,6 @@ const skeletonFileInput = document.getElementById('llm-skeleton-file');
 const NANO_SKELETON_URL = '/tools/llm/assets/skeletons/nano-gpt.json';
 const GEMMA_SKELETON_URL = '/tools/llm/assets/skeletons/gemma-4-e4b.json';
 const DEEPSEEK_SKELETON_URL = '/tools/llm/assets/skeletons/deepseek-v41-flash-1017.json';
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 const panelStatus = document.getElementById('llm-panel-status');
 const weightCompactButton = document.getElementById('llm-weights-compact');
 const weightExpandedButton = document.getElementById('llm-weights-expanded');
@@ -36,14 +30,6 @@ const COLORS = {
 	processed: 0x4fba67,
 	line: 0x9aa4b2,
 	lineStrong: 0x7d889a,
-<<<<<<< Updated upstream:assets/llm/llm.js
-	flow: 0x2f8f4f,
-};
-
-const LAYER_TOP = 44;
-const LAYER_GAP = 46;
-const LAYER_BOTTOM_OFFSET = 42;
-=======
 	flow: 0x6b7280,
 };
 
@@ -91,7 +77,6 @@ const SCHEDULE_COLORS = {
 	},
 };
 
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 const BLOCK_DEPTH = 1;
 const MAX_EXPANDED_CELLS = 512;
 const expandedCellGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -159,13 +144,10 @@ let initialDistance = 1;
 let hasInteracted = false;
 let hovered = null;
 let currentLabelScale = 1;
-<<<<<<< Updated upstream:assets/llm/llm.js
-=======
 let currentSpec = null;
 let currentView = 'skeleton';
 let currentSkeleton = null;
 let layerMode = 'collapsed';
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 let isDragging = false;
 
 function addLabel(text, x, y, z, options = {}) {
@@ -208,25 +190,6 @@ function addLabel(text, x, y, z, options = {}) {
 	return label;
 }
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-function getGridTexture(cols, rows) {
-	const key = `${cols}x${rows}`;
-	if (gridTextureCache.has(key)) return gridTextureCache.get(key);
-	const size = 512;
-	const canvas = document.createElement('canvas');
-	canvas.width = size;
-	canvas.height = size;
-	const ctx = canvas.getContext('2d');
-	const cellW = size / cols;
-	const cellH = size / rows;
-	for (let row = 0; row < rows; row++) {
-		for (let col = 0; col < cols; col++) {
-			const shade = 0.84 + ((col * 3 + row * 5) % 7) * 0.024;
-			const v = Math.round(shade * 255);
-			ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
-			ctx.fillRect(col * cellW, row * cellH, cellW, cellH);
-		}
-=======
 function addLayerDescription(title, subtitle, x, y, z) {
 	const element = document.createElement('div');
 	element.className = 'llm-layer-description-object';
@@ -262,7 +225,6 @@ function gridForDims(rows, cols) {
 		const scale = MAX_CUBE_AXIS / Math.max(rows, cols);
 		displayRows = Math.max(1, Math.round(rows * scale));
 		displayCols = Math.max(1, Math.round(cols * scale));
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 	}
 	ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
 	ctx.lineWidth = 2;
@@ -426,27 +388,6 @@ function addLine(points, color = COLORS.line, opacity = 0.5, z = 0) {
 	return line;
 }
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-function addArrow(start, end, color = COLORS.line, opacity = 0.65) {
-	const from = new THREE.Vector3(start[0], start[1], start[2] ?? 0);
-	const to = new THREE.Vector3(end[0], end[1], end[2] ?? 0);
-	const direction = to.clone().sub(from);
-	const length = direction.length();
-	if (length < 0.01) return;
-	const arrow = new THREE.ArrowHelper(
-		direction.normalize(),
-		from,
-		length,
-		color,
-		Math.min(1.55, Math.max(0.55, length * 0.45)),
-		0.72
-	);
-	arrow.line.material.transparent = true;
-	arrow.line.material.opacity = opacity;
-	arrow.cone.material.transparent = true;
-	arrow.cone.material.opacity = opacity;
-	modelGroup.add(arrow);
-=======
 function roundedElbow(from, to, radius = 2.4) {
 	const path = new THREE.CurvePath();
 	const dx = to.x - from.x;
@@ -576,7 +517,6 @@ function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0
 	head.position.copy(to).addScaledVector(direction, -headHeight / 2);
 	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
 	modelGroup.add(head);
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 }
 
 function addSection(text, x, top, bottom, side = 'left') {
@@ -1406,15 +1346,6 @@ function buildArchitectureScene(spec) {
 	addArrow([0, 20.7, flowZ], [0, 13.3, flowZ], COLORS.processed, 0.8);
 	addArrow([0, 10.7, flowZ], [0, 7.2, flowZ], COLORS.processed, 0.8);
 	if (spec.hasPerLayer) {
-<<<<<<< Updated upstream:assets/llm/llm.js
-		addArrow([22, 8, flowZ], [5, 6, flowZ], COLORS.flow, 0.7);
-	}
-	addArrow([0, 6, flowZ], [0, -2.7, flowZ], COLORS.processed, 0.8);
-	addArrow([0, -5.3, flowZ], [0, -9.5, flowZ], COLORS.processed, 0.8);
-	addArrow([0, -14.5, flowZ], [0, -17, flowZ], COLORS.processed, 0.8);
-	addArrow([0, -21, flowZ], [0, -23.5, flowZ], COLORS.processed, 0.8);
-	addArrow([0, -26.5, flowZ], [0, -30.5, flowZ], COLORS.processed, 0.8);
-=======
 		perembedNode = blockNode('perembed', 'Per-Layer Embedding', 'weight', {
 			w: 10,
 			h: 4,
@@ -2608,16 +2539,12 @@ function renderSkeleton(skeleton) {
 	updateModelCard(`${modelName} · data-flow skeleton`, cardLines);
 	finalizeBuild();
 	setPanelStatus(`Rendered data-flow skeleton · ${totalLayers} layers · ${nodes.length} ops · ${skeleton.graph.edges.length} edges · shape-only weights + activations.`);
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 }
 
 function renderArchitecture(spec) {
 	currentSpec = spec;
-<<<<<<< Updated upstream:assets/llm/llm.js
-=======
 	currentView = 'architecture';
 	document.body.classList.remove('llm-skeleton-active');
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 	clearScene();
 	viewBounds = new THREE.Box3(new THREE.Vector3(-72, -45, -16), new THREE.Vector3(64, 100, 16));
 	buildArchitectureScene(spec);
@@ -2702,8 +2629,6 @@ function showTooltip(mesh, event) {
 		shape.textContent = mesh.userData.shape;
 		tooltip.append(shape);
 	}
-<<<<<<< Updated upstream:assets/llm/llm.js
-=======
 	if (mesh.userData.nodeOp) {
 		const op = document.createElement('span');
 		op.className = 'llm-tooltip-op';
@@ -2735,7 +2660,6 @@ function showTooltip(mesh, event) {
 	let y = event.clientY - rect.top + 12;
 	if (x + tooltipWidth > rect.width - 8) x = event.clientX - rect.left - tooltipWidth - 12;
 	if (y + tooltipHeight > rect.height - 8) y = event.clientY - rect.top - tooltipHeight - 12;
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 	tooltip.style.left = `${Math.max(8, x)}px`;
 	tooltip.style.top = `${Math.max(8, y)}px`;
 }
@@ -2839,41 +2763,6 @@ if (window.matchMedia('(max-width: 800px)').matches) {
 
 resetButton.addEventListener('click', resetView);
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-if (visualizeButton) {
-	visualizeButton.addEventListener('click', () => {
-		try {
-			const spec = parseConfigText(specInput ? specInput.value : '');
-			renderArchitecture(spec);
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not read this config.', true);
-		}
-	});
-}
-
-if (demoButton) {
-	demoButton.addEventListener('click', () => {
-		renderNanoGpt();
-	});
-}
-
-function setWeightMode(mode) {
-	weightRenderMode = mode;
-	const compact = mode === 'compact';
-	if (weightCompactButton) {
-		weightCompactButton.classList.toggle('is-active', compact);
-		weightCompactButton.setAttribute('aria-pressed', String(compact));
-	}
-	if (weightExpandedButton) {
-		weightExpandedButton.classList.toggle('is-active', !compact);
-		weightExpandedButton.setAttribute('aria-pressed', String(!compact));
-	}
-	if (currentSpec) {
-		renderArchitecture(currentSpec);
-	} else {
-		setPanelStatus(`Weight detail set to ${compact ? 'compact' : 'expanded'}. It will apply to the next parsed architecture.`);
-=======
 function validateSkeleton(skeleton) {
 	if (!skeleton || typeof skeleton !== 'object') throw new Error('Skeleton must be a JSON object.');
 	if (!skeleton.graph || !Array.isArray(skeleton.graph.nodes)) throw new Error('Skeleton is missing graph.nodes.');
@@ -2907,27 +2796,12 @@ async function loadSkeletonSource(source, label = 'skeleton') {
 		const loaded = await fetchSkeletonData(text);
 		skeleton = loaded.data;
 		raw = loaded.text;
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 	}
 	previewSkeletonText(raw);
 	renderSkeleton(skeleton);
 	return skeleton;
 }
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-if (weightCompactButton) {
-	weightCompactButton.addEventListener('click', () => setWeightMode('compact'));
-}
-if (weightExpandedButton) {
-	weightExpandedButton.addEventListener('click', () => setWeightMode('expanded'));
-}
-
-if (specInput) {
-	specInput.addEventListener('keydown', (event) => {
-		if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-			event.preventDefault();
-			if (visualizeButton) visualizeButton.click();
-=======
 async function loadSampleSkeleton(url, label) {
 	setPanelStatus(`Loading ${label} skeleton…`);
 	const { text, data } = await fetchSkeletonData(url);
@@ -2945,13 +2819,10 @@ if (nanoSampleButton) {
 			setPanelStatus(error && error.message ? error.message : 'Could not load the nano-gpt skeleton.', true);
 		} finally {
 			nanoSampleButton.disabled = false;
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 		}
 	});
 }
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-=======
 if (gemmaSampleButton) {
 	gemmaSampleButton.addEventListener('click', async () => {
 		gemmaSampleButton.disabled = true;
@@ -3016,7 +2887,6 @@ if (openSkeletonButton && skeletonFileInput) {
 	});
 }
 
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 function animate() {
 	controls.update();
 	const distance = camera.position.distanceTo(controls.target);
@@ -3029,8 +2899,6 @@ function animate() {
 	labelRenderer.render(scene, camera);
 }
 
-<<<<<<< Updated upstream:assets/llm/llm.js
-=======
 let currentTheme = 'light';
 
 function applyTheme(theme, rebuild = true) {
@@ -3063,7 +2931,6 @@ if (themeToggle) {
 }
 
 let savedTheme = 'dark';
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 try {
 	renderNanoGpt();
 	window.addEventListener('resize', resize);
@@ -3072,13 +2939,6 @@ try {
 	}
 	resetButton.disabled = false;
 	renderer.setAnimationLoop(animate);
-<<<<<<< Updated upstream:assets/llm/llm.js
-	requestAnimationFrame(() => loading.classList.add('is-hidden'));
-} catch (error) {
-	console.error(error);
-	loading.textContent = 'Could not start the visualization.';
-	loading.classList.add('is-error');
-=======
 	try {
 		await loadSampleSkeleton(NANO_SKELETON_URL, 'nano-gpt');
 		loading.classList.add('is-hidden');
@@ -3088,5 +2948,4 @@ try {
 		loading.textContent = error && error.message ? `Could not load the sample skeleton: ${error.message}` : 'Could not load the sample skeleton.';
 		loading.classList.add('is-error');
 	}
->>>>>>> Stashed changes:tools/llm/assets/llm.js
 }
