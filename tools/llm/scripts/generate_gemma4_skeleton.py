@@ -254,6 +254,26 @@ def main():
             "kv": kv,
         })
 
+    for source, target, tensor in [
+        ("L0.ffn_residual_add", "L1.input_node", "L0.ffn_residual"),
+        ("L1.ffn_residual_add", "L2.input_node", "L1.ffn_residual"),
+        ("L2.ffn_residual_add", "L3.input_node", "L2.ffn_residual"),
+    ]:
+        b.edges.append({
+            "from": source, "to": target, "tensor": tensor,
+            "kind": "residual", "representative": True,
+        })
+    for source, target, tensor in [
+        ("L0.k_reshape", "L2.k_read", "L0.k_heads"),
+        ("L0.v_reshape", "L2.v_read", "L0.v_heads"),
+        ("L1.k_reshape", "L3.k_read", "L1.k_heads"),
+        ("L1.v_reshape", "L3.v_read", "L1.v_heads"),
+    ]:
+        b.edges.append({
+            "from": source, "to": target, "tensor": tensor,
+            "kind": "shared_kv", "representative": True,
+        })
+
     skeleton = {
         "schema_version": "0.1.0",
         "format": "llm-dataflow-skeleton",

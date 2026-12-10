@@ -73,6 +73,10 @@
 										<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-gemma" type="button">Gemma 4</button>
 										<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-deepseek" type="button">DeepSeek V4.1</button>
 									</div>
+									<div class="llm-flow-speed-control">
+										<label class="llm-panel-label" for="llm-flow-speed">Flow speed</label>
+										<input class="llm-flow-speed" id="llm-flow-speed" type="range" min="1" max="10" step="1" value="6">
+									</div>
 									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">Loading nano-gpt skeleton…</p>
 									<p class="llm-panel-note" id="llm-panel-note">Skeletons contain operations, tensor shapes, and edges only. Fixed weights and activations are shape-only blocks; there are no tensor values, tokenizer, heatmaps, or final inference result.</p>
 								</div>
@@ -87,7 +91,11 @@
 								</div>
 							</div>
 							<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
+							<button class="llm-reset llm-head-toggle" id="llm-head-toggle" type="button" hidden>Expand all heads</button>
+							<button class="llm-reset llm-flow-toggle" id="llm-flow-toggle" type="button">Play flow</button>
+							<button class="llm-reset llm-3d-toggle" id="llm-3d-toggle" type="button">3D branches</button>
 							<div class="llm-tooltip" id="llm-tooltip" role="status" aria-live="polite"></div>
+							<div class="llm-flow-status" id="llm-flow-status" hidden></div>
 							<div class="llm-credit">
 								Inspired by <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">Brendan Bycroft’s LLM Visualization</a>
 							</div>

@@ -57,6 +57,33 @@ Each node records:
 `attrs.weight` references a parameter tensor and produces the `W` block.
 `attrs.operation` appears in the hover tooltip.
 
+### Edges
+
+Edges are the **only** source of operation arrows. Each edge records:
+
+- `from` — producer node
+- `to` — consumer node
+- `tensor` — tensor that flows along the edge
+- `kind` — `data`, `residual`, or `shared_kv`
+- `representative` — optional; links between collapsed detail columns
+
+A `data` edge must match a tensor in the target's `inputs`. A `residual` edge
+feeds an `input` node from the previous layer's residual output. A `shared_kv`
+edge feeds a `cache_read` node from the layer that owns the cached K/V or
+compressed index state.
+
+External inputs such as token ids and constant masks have no producer and
+therefore no arrow. The validator reports their count explicitly.
+
+Validate every skeleton with:
+
+```bash
+python3 tools/llm/scripts/validate_skeleton.py
+```
+
+The validator checks producer/consumer identity, edge kinds, duplicate edges,
+missing inputs, weight references, cycles, and layer-schedule length.
+
 ## Samples
 
 - `tools/llm/assets/skeletons/nano-gpt.json` — 3-layer nano-gpt

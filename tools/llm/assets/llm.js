@@ -3,9 +3,32 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
 const stage = document.getElementById('llm-viewport');
+let expandAllHeads = false;
+let flowTimer = null;
+let flowRunning = false;
+let flowPaused = false;
+let flowStep = 0;
+let flowSteps = [];
+let flowActiveItems = [];
+let flowDelay = 340;
+let flowLayerTiles = new Map();
+let flowHighlightedLayer = null;
+let flowLayerCount = 0;
+let branchView3D = false;
+let lastLabelCull = 0;
+let edgeLaneCounters = new Map();
+let flowNodeItems = new Map();
+let flowIncoming = new Map();
+let flowEdgeVisuals = new Map();
+let flowPulses = [];
 const loading = document.getElementById('llm-loading');
 const tooltip = document.getElementById('llm-tooltip');
 const resetButton = document.getElementById('llm-reset');
+const headToggleButton = document.getElementById('llm-head-toggle');
+const flowToggleButton = document.getElementById('llm-flow-toggle');
+const flowSpeedInput = document.getElementById('llm-flow-speed');
+const branch3DButton = document.getElementById('llm-3d-toggle');
+const flowStatus = document.getElementById('llm-flow-status');
 const modelCard = document.getElementById('llm-model-card');
 const panel = document.getElementById('llm-panel');
 const panelToggle = document.getElementById('llm-panel-toggle');
@@ -463,7 +486,7 @@ function addElbowLine(start, end, color = COLORS.flow, opacity = 0.72) {
 	modelGroup.add(tube);
 }
 
-function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0.1, headHeight = 0.5, headRadius = 0.18) {
+function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0.1, headHeight = 0.5, headRadius = 0.18, depthTest = true) {
 	const from = new THREE.Vector3(start[0], start[1], start[2] ?? 0);
 	const to = new THREE.Vector3(end[0], end[1], end[2] ?? 0);
 	const dx = to.x - from.x;
@@ -477,6 +500,7 @@ function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0
 		transparent: true,
 		opacity,
 		depthWrite: false,
+		depthTest,
 	});
 
 	if (horizontal) {
@@ -498,12 +522,312 @@ function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0
 	const direction = new THREE.Vector3(0, -1, 0);
 	const tubeEnd = to.clone().addScaledVector(direction, -headHeight);
 	const path = roundedElbow(from, tubeEnd, 2.4);
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 28, 0.1, 5, false), material);
+	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 28, thickness, 5, false), material);
 	modelGroup.add(tube);
 	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
 	head.position.copy(to).addScaledVector(direction, -headHeight / 2);
 	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
 	modelGroup.add(head);
+}
+
+function registerFlowEdge(flowKey, material, curve) {
+	if (!flowEdgeVisuals.has(flowKey)) flowEdgeVisuals.set(flowKey, []);
+	flowEdgeVisuals.get(flowKey).push({
+		material,
+		curve,
+		baseColor: material.color.getHex(),
+		baseOpacity: material.opacity,
+	});
+}
+
+function clearFlowPulses() {
+	for (const pulse of flowPulses) {
+		modelGroup.remove(pulse.mesh);
+		pulse.mesh.geometry.dispose();
+		pulse.mesh.material.dispose();
+	}
+	flowPulses.length = 0;
+}
+
+function restoreFlowLayerTile() {
+	if (flowHighlightedLayer === null) return;
+	const tile = flowLayerTiles.get(flowHighlightedLayer);
+	if (tile) tile.material.color.setHex(tile.baseColor);
+	flowHighlightedLayer = null;
+}
+
+function highlightFlowLayer(layer) {
+	if (layer === flowHighlightedLayer) return;
+	restoreFlowLayerTile();
+	if (!Number.isFinite(layer)) return;
+	const tile = flowLayerTiles.get(layer);
+	if (!tile) return;
+	tile.material.color.setHex(0xffffff);
+	flowHighlightedLayer = layer;
+}
+
+function resetFlowEdges() {
+	for (const visuals of flowEdgeVisuals.values()) {
+		for (const visual of visuals) {
+			visual.material.color.setHex(visual.baseColor);
+			visual.material.opacity = visual.baseOpacity;
+		}
+	}
+}
+
+function deactivateFlowItem(item) {
+	if (!item) return;
+	if (item.visualMaterial) {
+		item.visualMaterial.emissiveIntensity = 0;
+		if (item.flowBaseColor !== undefined) item.visualMaterial.color.setHex(item.flowBaseColor);
+	}
+	if (item.visualMesh) item.visualMesh.scale.setScalar(1);
+	if (item.labelObject) item.labelObject.element.classList.remove('llm-label--flow-active');
+}
+
+function resetFlowVisuals() {
+	clearFlowPulses();
+	for (const item of flowNodeItems.values()) deactivateFlowItem(item);
+	resetFlowEdges();
+	restoreFlowLayerTile();
+	flowActiveItems = [];
+	flowStep = 0;
+	flowRunning = false;
+	flowPaused = false;
+	if (flowToggleButton) flowToggleButton.textContent = 'Play flow';
+	setFlowStatus('');
+}
+
+function setFlowStatus(message) {
+	if (!flowStatus) return;
+	flowStatus.hidden = !message;
+	flowStatus.textContent = message || '';
+}
+
+function stopFlowTimer() {
+	if (flowTimer) {
+		clearInterval(flowTimer);
+		flowTimer = null;
+	}
+}
+
+function topoLevels(skeleton, nodeIds) {
+	const subset = new Set(nodeIds);
+	const outgoing = new Map(nodeIds.map((id) => [id, []]));
+	const indegree = new Map(nodeIds.map((id) => [id, 0]));
+	for (const edge of skeleton.graph.edges) {
+		if (!subset.has(edge.from) || !subset.has(edge.to)) continue;
+		outgoing.get(edge.from).push(edge.to);
+		indegree.set(edge.to, (indegree.get(edge.to) || 0) + 1);
+	}
+	let current = nodeIds.filter((id) => (indegree.get(id) || 0) === 0);
+	const levels = [];
+	const seen = new Set();
+	while (current.length) {
+		const level = current.filter((id) => !seen.has(id));
+		if (!level.length) break;
+		levels.push(level);
+		for (const id of level) seen.add(id);
+		const next = [];
+		for (const id of level) {
+			for (const target of outgoing.get(id) || []) {
+				indegree.set(target, indegree.get(target) - 1);
+				if (indegree.get(target) === 0) next.push(target);
+			}
+		}
+		current = next;
+	}
+	for (const id of nodeIds) if (!seen.has(id)) levels.push([id]);
+	return levels;
+}
+
+function buildFlowPlan(skeleton) {
+	const nodes = skeleton.graph.nodes;
+	const nodeIds = new Set(nodes.map((node) => node.id));
+	const incoming = new Map(nodes.map((node) => [node.id, []]));
+	for (const edge of skeleton.graph.edges) {
+		if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue;
+		incoming.get(edge.to).push(`${edge.from}->${edge.to}:${edge.tensor}`);
+	}
+
+	const model = skeleton.model || {};
+	const schedule = Array.isArray(model.layer_schedule) ? model.layer_schedule : null;
+	const details = model.layer_details || {};
+	const steps = [];
+	if (!schedule) {
+		const levels = topoLevels(skeleton, nodes.map((node) => node.id));
+		for (const level of levels) steps.push({ nodeIds: level });
+		return { steps, incoming, layerCount: 0 };
+	}
+
+	const signature = (entry) => `${entry.attention || ''}|${entry.kv || 'none'}|${Boolean(entry.engram)}`;
+	const detailBySig = new Map();
+	for (const [layer, detail] of Object.entries(details)) {
+		detailBySig.set(signature(detail), Number(layer));
+	}
+	const detailList = Object.entries(details).map(([layer, detail]) => ({ layer: Number(layer), ...detail }));
+	const findTemplate = (entry) => {
+		const exact = detailBySig.get(signature(entry));
+		if (exact !== undefined) return exact;
+		const byAttention = detailList.find((detail) => detail.attention === entry.attention);
+		return byAttention ? byAttention.layer : detailList[0]?.layer ?? 0;
+	};
+
+	const embeddingNodes = nodes
+		.filter((node) => node.section === 'embedding' && node.layer < 0)
+		.map((node) => node.id);
+	for (const level of topoLevels(skeleton, embeddingNodes)) steps.push({ nodeIds: level, phase: 'embedding' });
+
+	for (const entry of schedule) {
+		const template = findTemplate(entry);
+		const layerNodes = nodes
+			.filter((node) => node.layer === template && (
+				node.section === 'attention' ||
+				node.section === 'mlp' ||
+				(node.section === 'embedding' && node.layer >= 0)
+			))
+			.map((node) => node.id);
+		for (const level of topoLevels(skeleton, layerNodes)) {
+			steps.push({
+				nodeIds: level,
+				phase: 'layer',
+				actualLayer: entry.layer,
+				templateLayer: template,
+				attention: entry.attention,
+			});
+		}
+	}
+
+	const outputNodes = nodes.filter((node) => node.section === 'output').map((node) => node.id);
+	for (const level of topoLevels(skeleton, outputNodes)) steps.push({ nodeIds: level, phase: 'output' });
+
+	return { steps, incoming, layerCount: schedule.length };
+}
+
+function spawnFlowPulse(curve) {
+	if (!curve) return;
+	const material = new THREE.MeshBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.95 });
+	const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 12), material);
+	mesh.frustumCulled = false;
+	modelGroup.add(mesh);
+	flowPulses.push({ curve, mesh, start: performance.now(), duration: 520 });
+}
+
+function activateFlowNode(nodeId) {
+	const item = flowNodeItems.get(nodeId);
+	if (!item) return;
+	if (item.visualMaterial) {
+		if (item.flowBaseColor === undefined) item.flowBaseColor = item.visualMaterial.color.getHex();
+		item.visualMaterial.color.setHex(0x4ade80);
+		item.visualMaterial.emissive.setHex(0x22c55e);
+		item.visualMaterial.emissiveIntensity = 0.9;
+	}
+	if (item.visualMesh) item.visualMesh.scale.setScalar(1.08);
+	if (item.labelObject) item.labelObject.element.classList.add('llm-label--flow-active');
+	for (const key of flowIncoming.get(nodeId) || []) {
+		const visuals = flowEdgeVisuals.get(key);
+		if (!visuals) continue;
+		for (const visual of visuals) {
+			visual.material.color.setHex(0x86efac);
+			visual.material.opacity = 0.92;
+		}
+		const curve = visuals.find((visual) => visual.curve)?.curve;
+		if (curve) spawnFlowPulse(curve);
+	}
+}
+
+function flowStepForward() {
+	if (flowStep >= flowSteps.length) {
+		stopFlowTimer();
+		flowRunning = false;
+		flowPaused = false;
+		if (flowToggleButton) flowToggleButton.textContent = 'Replay flow';
+		setFlowStatus('Flow complete');
+		return;
+	}
+	for (const item of flowActiveItems) deactivateFlowItem(item);
+	flowActiveItems = [];
+	resetFlowEdges();
+	clearFlowPulses();
+	const step = flowSteps[flowStep];
+	const labels = [];
+	for (const nodeId of step.nodeIds) {
+		activateFlowNode(nodeId);
+		const item = flowNodeItems.get(nodeId);
+		if (item) flowActiveItems.push(item);
+		if (item && item.node) labels.push(item.node.label);
+	}
+	if (Number.isFinite(step.actualLayer)) {
+		highlightFlowLayer(step.actualLayer);
+	}
+	const visibleLabels = labels.slice(0, 3).join(' · ') + (labels.length > 3 ? ` +${labels.length - 3}` : '');
+	if (Number.isFinite(step.actualLayer)) {
+		setFlowStatus(`Layer ${step.actualLayer + 1}/${flowLayerCount} · ${step.attention} · ${visibleLabels}`);
+	} else if (step.phase === 'embedding') {
+		setFlowStatus(`Token input → token embedding · ${visibleLabels}`);
+	} else {
+		setFlowStatus(`Output · ${visibleLabels}`);
+	}
+	flowStep += 1;
+}
+
+function startFlow() {
+	if (!flowSteps.length) return;
+	if (flowStep >= flowSteps.length) resetFlowVisuals();
+	flowRunning = true;
+	flowPaused = false;
+	if (flowToggleButton) flowToggleButton.textContent = 'Pause flow';
+	stopFlowTimer();
+	flowStepForward();
+	flowTimer = setInterval(flowStepForward, flowDelay);
+}
+
+function pauseFlow() {
+	stopFlowTimer();
+	flowRunning = false;
+	flowPaused = true;
+	if (flowToggleButton) flowToggleButton.textContent = 'Resume flow';
+	setFlowStatus('Flow paused');
+}
+
+function updateFlowSpeed() {
+	const value = flowSpeedInput ? Number(flowSpeedInput.value) : 6;
+	flowDelay = Math.max(80, 700 - value * 60);
+	if (flowRunning) {
+		stopFlowTimer();
+		flowTimer = setInterval(flowStepForward, flowDelay);
+	}
+}
+
+function setupFlow(skeleton, nodeItems) {
+	stopFlowTimer();
+	clearFlowPulses();
+	flowNodeItems = nodeItems;
+	const plan = buildFlowPlan(skeleton);
+	flowSteps = plan.steps;
+	flowIncoming = plan.incoming;
+	flowLayerCount = plan.layerCount;
+	flowStep = 0;
+	flowRunning = false;
+	flowPaused = false;
+	flowActiveItems = [];
+	if (flowToggleButton) flowToggleButton.textContent = 'Play flow';
+	setFlowStatus('');
+}
+
+function updateFlowPulses(now) {
+	for (let index = flowPulses.length - 1; index >= 0; index--) {
+		const pulse = flowPulses[index];
+		const t = (now - pulse.start) / pulse.duration;
+		if (t >= 1) {
+			modelGroup.remove(pulse.mesh);
+			pulse.mesh.geometry.dispose();
+			pulse.mesh.material.dispose();
+			flowPulses.splice(index, 1);
+			continue;
+		}
+		pulse.mesh.position.copy(pulse.curve.getPointAt(t));
+	}
 }
 
 function addSection(text, x, top, bottom, side = 'left') {
@@ -569,6 +893,16 @@ function updateModelCard(title, lines) {
 
 function clearScene() {
 	hideTooltip();
+	stopFlowTimer();
+	flowEdgeVisuals.clear();
+	edgeLaneCounters.clear();
+	flowLayerTiles.clear();
+	flowHighlightedLayer = null;
+	flowNodeItems = new Map();
+	flowSteps = [];
+	flowIncoming = new Map();
+	flowLayerCount = 0;
+	flowActiveItems = [];
 	scene.remove(modelGroup);
 	modelGroup = new THREE.Group();
 	scene.add(modelGroup);
@@ -1309,13 +1643,19 @@ function skeletonBlockSize(shape) {
 	};
 }
 
-function headStackZ(item, index) {
-	if (!item || !item.headInfo) return 0.6;
-	const step = HEAD_STACK_DEPTH / item.headInfo.heads;
-	return -HEAD_STACK_DEPTH / 2 + (index + 0.5) * step;
+function headStackDepth(item) {
+	if (!item || !item.headInfo) return HEAD_STACK_DEPTH;
+	return Math.max(HEAD_STACK_DEPTH, item.headInfo.slabs * 0.45);
 }
 
-function addSkeletonSkipArrow(source, target, sourceZ, targetZ, opacity, lane = 0) {
+function headStackZ(item, index) {
+	if (!item || !item.headInfo) return 0.6;
+	const depth = headStackDepth(item);
+	const step = depth / item.headInfo.slabs;
+	return -depth / 2 + (index + 0.5) * step;
+}
+
+function addSkeletonSkipArrow(source, target, sourceZ, targetZ, opacity, lane = 0, color = COLORS.flow, depthTest = true, thickness = 0.075) {
 	const xOut = Math.max(source.x + source.w / 2, target.x + target.w / 2) + 5 + lane * 1.7;
 	const from = new THREE.Vector3(source.x + source.w / 2, source.y, sourceZ);
 	const to = new THREE.Vector3(target.x + target.w / 2, target.y, targetZ);
@@ -1328,35 +1668,244 @@ function addSkeletonSkipArrow(source, target, sourceZ, targetZ, opacity, lane = 
 	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
 	const tubeCurve = new THREE.CubicBezierCurve3(from, controlA, controlB, tubeEnd);
 	const material = new THREE.MeshBasicMaterial({
-		color: COLORS.flow,
+		color,
 		transparent: true,
 		opacity,
 		depthWrite: false,
+		depthTest,
 	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 28, 0.075, 4, false), material);
+	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 28, thickness, 4, false), material);
 	modelGroup.add(tube);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(0.15, headHeight, 8), material);
+	const head = new THREE.Mesh(new THREE.ConeGeometry(color === COLORS.flow ? 0.15 : 0.22, headHeight, 8), material);
 	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
 	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
 	modelGroup.add(head);
 }
 
-function addSkeletonEdge(source, target, isWeight = false) {
-	if (!source || !target) return;
-	if (isWeight) {
-		const direction = target.x >= source.x ? 1 : -1;
-		addArrow(
-			[source.x + (source.w / 2) * direction, source.y, 0.6],
-			[target.x - (target.w / 2) * direction, target.y, 0.6],
-			COLORS.line,
-			0.36
-		);
-		return;
+function addRoutedArrow(points, color = 0xa9c6e8, opacity = 0.5, thickness = 0.08, headHeight = 0.42, headRadius = 0.16, flowKey = null) {
+	if (!points || points.length < 2) return;
+	const vectors = points.map((point) => new THREE.Vector3(point[0], point[1], point[2] ?? 0));
+	const tip = vectors[vectors.length - 1];
+	const previous = vectors[vectors.length - 2];
+	const direction = tip.clone().sub(previous);
+	if (direction.lengthSq() < 0.0001) return;
+	direction.normalize();
+	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
+	vectors[vectors.length - 1] = tubeEnd;
+	const path = new THREE.CatmullRomCurve3(vectors, false, 'centripetal');
+	const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 32, thickness, 4, false), material);
+	modelGroup.add(tube);
+	if (flowKey) registerFlowEdge(flowKey, material, path);
+	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
+	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
+	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+	modelGroup.add(head);
+	return { curve: path, material };
+}
+
+class MinHeap {
+	constructor() { this.items = []; }
+	push(item) {
+		const items = this.items;
+		items.push(item);
+		let index = items.length - 1;
+		while (index > 0) {
+			const parent = (index - 1) >> 1;
+			if (items[parent].priority <= item.priority) break;
+			items[index] = items[parent];
+			index = parent;
+		}
+		items[index] = item;
 	}
-	const sourceHeads = source.headInfo ? source.headInfo.heads : 1;
-	const targetHeads = target.headInfo ? target.headInfo.heads : 1;
-	const count = Math.max(1, Math.min(sourceHeads, targetHeads));
-	const skip = Math.abs((target.rank || 0) - (source.rank || 0)) > 3;
+	pop() {
+		const items = this.items;
+		if (!items.length) return null;
+		const top = items[0];
+		const last = items.pop();
+		if (items.length && last) {
+			items[0] = last;
+			let index = 0;
+			while (true) {
+				const left = index * 2 + 1;
+				const right = left + 1;
+				let smallest = index;
+				if (left < items.length && items[left].priority < items[smallest].priority) smallest = left;
+				if (right < items.length && items[right].priority < items[smallest].priority) smallest = right;
+				if (smallest === index) break;
+				[items[index], items[smallest]] = [items[smallest], items[index]];
+				index = smallest;
+			}
+		}
+		return top;
+	}
+	get length() { return this.items.length; }
+}
+
+function createRouter(items) {
+	const step = 3.0;
+	const margin = 1.6;
+	const pad = 22;
+	let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+	for (const item of items) {
+		minX = Math.min(minX, item.x - item.w / 2);
+		maxX = Math.max(maxX, item.x + item.w / 2);
+		minY = Math.min(minY, item.y - item.h / 2);
+		maxY = Math.max(maxY, item.y + item.h / 2);
+	}
+	minX -= pad; maxX += pad; minY -= pad; maxY += pad;
+	const cols = Math.max(2, Math.ceil((maxX - minX) / step) + 1);
+	const rows = Math.max(2, Math.ceil((maxY - minY) / step) + 1);
+	const blocked = new Uint8Array(cols * rows);
+	const usage = new Uint16Array(cols * rows);
+	const indexOf = (x, y) => {
+		const cx = Math.round((x - minX) / step);
+		const cy = Math.round((y - minY) / step);
+		return { cx: Math.min(cols - 1, Math.max(0, cx)), cy: Math.min(rows - 1, Math.max(0, cy)) };
+	};
+	const idOf = (cx, cy) => cy * cols + cx;
+	const insideBlocked = (cx, cy) => cx < 0 || cy < 0 || cx >= cols || cy >= rows || blocked[idOf(cx, cy)] === 1;
+
+	for (const item of items) {
+		const left = item.x - item.w / 2 - margin;
+		const right = item.x + item.w / 2 + margin;
+		const top = item.y + item.h / 2 + margin;
+		const bottom = item.y - item.h / 2 - margin;
+		const a = indexOf(left, top);
+		const b = indexOf(right, bottom);
+		for (let cy = Math.min(a.cy, b.cy); cy <= Math.max(a.cy, b.cy); cy++) {
+			for (let cx = Math.min(a.cx, b.cx); cx <= Math.max(a.cx, b.cx); cx++) {
+				blocked[idOf(cx, cy)] = 1;
+			}
+		}
+	}
+
+	function nearestFree(x, y) {
+		const base = indexOf(x, y);
+		if (!insideBlocked(base.cx, base.cy)) return base;
+		for (let radius = 1; radius < 14; radius++) {
+			for (let dx = -radius; dx <= radius; dx++) {
+				for (let dy = -radius; dy <= radius; dy++) {
+					if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
+					const cx = base.cx + dx;
+					const cy = base.cy + dy;
+					if (!insideBlocked(cx, cy)) return { cx, cy };
+				}
+			}
+		}
+		return base;
+	}
+
+	function route(source, target) {
+		const start = { x: source.x, y: source.y - source.h / 2 - 1.4 };
+		const end = { x: target.x, y: target.y + target.h / 2 + 1.4 };
+		const startCell = nearestFree(start.x, start.y);
+		const endCell = nearestFree(end.x, end.y);
+		const startId = idOf(startCell.cx, startCell.cy);
+		const endId = idOf(endCell.cx, endCell.cy);
+		const gScore = new Float32Array(cols * rows).fill(Infinity);
+		const came = new Int32Array(cols * rows).fill(-1);
+		const closed = new Uint8Array(cols * rows);
+		gScore[startId] = 0;
+		const heap = new MinHeap();
+		heap.push({ id: startId, cx: startCell.cx, cy: startCell.cy, priority: Math.abs(startCell.cx - endCell.cx) + Math.abs(startCell.cy - endCell.cy) });
+		while (heap.length) {
+			const current = heap.pop();
+			if (!current || closed[current.id]) continue;
+			if (current.id === endId) break;
+			closed[current.id] = 1;
+			const neighbors = [
+				[current.cx + 1, current.cy],
+				[current.cx - 1, current.cy],
+				[current.cx, current.cy + 1],
+				[current.cx, current.cy - 1],
+			];
+			for (const [cx, cy] of neighbors) {
+				if (insideBlocked(cx, cy)) continue;
+				const id = idOf(cx, cy);
+				if (closed[id]) continue;
+				const congestion = Math.min(usage[id] * 0.14, 5);
+				const tentative = gScore[current.id] + 1 + congestion;
+				if (tentative < gScore[id]) {
+					gScore[id] = tentative;
+					came[id] = current.id;
+					const heuristic = Math.abs(cx - endCell.cx) + Math.abs(cy - endCell.cy);
+					heap.push({ id, cx, cy, priority: tentative + heuristic });
+				}
+			}
+		}
+		if (came[endId] < 0 && startId !== endId) return null;
+		const cells = [];
+		let cursor = endId;
+		while (cursor >= 0) {
+			const cx = cursor % cols;
+			const cy = Math.floor(cursor / cols);
+			cells.push({ x: minX + cx * step, y: minY + cy * step });
+			if (cursor === startId) break;
+			cursor = came[cursor];
+		}
+		cells.reverse();
+		// Prefer lanes that do not overlap previous arrows.
+		for (const cell of cells) {
+			const { cx, cy } = indexOf(cell.x, cell.y);
+			const id = idOf(cx, cy);
+			usage[id] = Math.min(65535, usage[id] + 1);
+		}
+		const points = [{ x: start.x, y: start.y }, ...cells, { x: end.x, y: end.y }];
+		const simplified = [points[0]];
+		for (let index = 1; index < points.length - 1; index++) {
+			const prev = simplified[simplified.length - 1];
+			const current = points[index];
+			const next = points[index + 1];
+			const sameX = Math.abs(prev.x - current.x) < 0.01 && Math.abs(current.x - next.x) < 0.01;
+			const sameY = Math.abs(prev.y - current.y) < 0.01 && Math.abs(current.y - next.y) < 0.01;
+			if (sameX || sameY) continue;
+			simplified.push(current);
+		}
+		simplified.push(points[points.length - 1]);
+		return simplified;
+	}
+
+	return { route };
+}
+
+function addPathArrow(points, color = 0xa9c6e8, opacity = 0.5, thickness = 0.1, headHeight = 0.45, headRadius = 0.18, flowKey = null) {
+	if (!points || points.length < 2) return;
+	const vectors = points.map((point) => new THREE.Vector3(point[0], point[1], point[2] ?? 0));
+	const tip = vectors[vectors.length - 1];
+	const previous = vectors[vectors.length - 2];
+	const direction = tip.clone().sub(previous);
+	if (direction.lengthSq() < 0.0001) return;
+	direction.normalize();
+	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
+	vectors[vectors.length - 1] = tubeEnd;
+	const path = new THREE.CurvePath();
+	for (let index = 0; index < vectors.length - 1; index++) path.add(new THREE.LineCurve3(vectors[index], vectors[index + 1]));
+	const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 32, thickness, 4, false), material);
+	modelGroup.add(tube);
+	if (flowKey) registerFlowEdge(flowKey, material, path);
+	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
+	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
+	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+	modelGroup.add(head);
+}
+
+function addWeightArrow(weight, target) {
+	if (!weight || !target) return;
+	const direction = target.x >= weight.x ? 1 : -1;
+	addRoutedArrow([
+		[weight.x + (weight.w / 2) * direction, weight.y, (weight.z || 0) + 0.55],
+		[target.x - (target.w / 2) * direction, target.y, (target.z || 0) + 0.55],
+	], 0xd7b98f, 0.36, 0.055, 0.28, 0.12);
+}
+
+function addSkeletonEdge(source, target, isWeight = false, flowKey = null, route = null) {
+	if (!source || !target) return;
+	const sourceHeads = source.headInfo ? source.headInfo.slabs : 1;
+	const targetHeads = target.headInfo ? target.headInfo.slabs : 1;
+	const bothHeads = Boolean(source.headInfo && target.headInfo);
+	const count = (expandAllHeads && bothHeads) ? Math.max(1, Math.min(sourceHeads, targetHeads)) : 1;
 	for (let index = 0; index < count; index++) {
 		const sourceIndex = source.headInfo
 			? (count === 1 ? Math.floor(sourceHeads / 2) : Math.round((index / (count - 1)) * (sourceHeads - 1)))
@@ -1364,24 +1913,32 @@ function addSkeletonEdge(source, target, isWeight = false) {
 		const targetIndex = target.headInfo
 			? (count === 1 ? Math.floor(targetHeads / 2) : Math.round((index / (count - 1)) * (targetHeads - 1)))
 			: 0;
-		const sourceZ = source.headInfo ? headStackZ(source, sourceIndex) : 0.6;
-		const targetZ = target.headInfo ? headStackZ(target, targetIndex) : 0.6;
-		const opacity = count > 1 ? 0.36 : 0.5;
-		if (skip) {
-			const lane = ((source.rank || 0) * 3 + (target.rank || 0)) % 4;
-			addSkeletonSkipArrow(source, target, sourceZ, targetZ, opacity, lane);
-		} else {
-			addArrow(
+		const sourceZ = (source.z || 0) + (source.headInfo ? headStackZ(source, sourceIndex) : 0.6);
+		const targetZ = (target.z || 0) + (target.headInfo ? headStackZ(target, targetIndex) : 0.6);
+		if (route && route.length > 1) {
+			const points3 = route.map((point, pointIndex) => {
+				const ratio = pointIndex / (route.length - 1);
+				return [point.x, point.y, sourceZ + (targetZ - sourceZ) * ratio];
+			});
+			addPathArrow(points3, 0xa9c6e8, count > 1 ? 0.42 : 0.55, count > 1 ? 0.06 : 0.1, 0.45, 0.18, flowKey);
+		} else if (Math.abs(target.x - source.x) < 0.2) {
+			addRoutedArrow([
 				[source.x, source.y - source.h / 2, sourceZ],
 				[target.x, target.y + target.h / 2, targetZ],
-				COLORS.flow,
-				opacity
-			);
+			], 0xa9c6e8, 0.5, 0.1, 0.45, 0.18, flowKey);
+		} else {
+			const laneY = Math.min(source.y - source.h / 2 - 1.2, Math.max(target.y + target.h / 2 + 1.6, (source.y + target.y) / 2));
+			addRoutedArrow([
+				[source.x, source.y - source.h / 2, sourceZ],
+				[source.x, laneY, sourceZ],
+				[target.x, laneY, targetZ],
+				[target.x, target.y + target.h / 2, targetZ],
+			], 0xa9c6e8, 0.5, 0.1, 0.45, 0.18, flowKey);
 		}
 	}
 }
 
-function addResidualArrow(source, target, sourceColumn, targetColumn) {
+function addResidualArrow(source, target, sourceColumn, targetColumn, flowKey = null) {
 	if (!source || !target || !sourceColumn || !targetColumn) return;
 	const z = HEAD_STACK_DEPTH / 2 + 0.35;
 	const gapX = (sourceColumn.right + targetColumn.left) / 2;
@@ -1410,6 +1967,7 @@ function addResidualArrow(source, target, sourceColumn, targetColumn) {
 	});
 	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 36, 0.12, 4, false), material);
 	modelGroup.add(tube);
+	if (flowKey) registerFlowEdge(flowKey, material, tubeCurve);
 	const head = new THREE.Mesh(new THREE.ConeGeometry(0.18, headHeight, 8), material);
 	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
 	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
@@ -1496,32 +2054,18 @@ function skeletonShortLabel(node) {
 	return labels[label] || label;
 }
 
-function addSkeletonCrossArrow(source, target) {
+function addSkeletonCrossArrow(source, target, flowKey = null) {
+	if (!source || !target) return;
+	const sourceRight = source.x + source.w / 2;
+	const targetLeft = target.x - target.w / 2;
+	const gapX = (sourceRight + targetLeft) / 2;
 	const z = 0.6;
-	const from = new THREE.Vector3(source.x + source.w / 2, source.y, z);
-	const to = new THREE.Vector3(target.x - target.w / 2, target.y, z);
-	if (from.distanceToSquared(to) < 0.001) return;
-	const midX = (from.x + to.x) / 2;
-	const controlA = new THREE.Vector3(midX, from.y, z);
-	const controlB = new THREE.Vector3(midX, to.y, z);
-	const curve = new THREE.CubicBezierCurve3(from, controlA, controlB, to);
-	const direction = curve.getTangentAt(1).normalize();
-	const headHeight = 0.48;
-	const tip = to.clone();
-	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
-	const tubeCurve = new THREE.CubicBezierCurve3(from, controlA, controlB, tubeEnd);
-	const material = new THREE.MeshBasicMaterial({
-		color: COLORS.flow,
-		transparent: true,
-		opacity: 0.32,
-		depthWrite: false,
-	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 26, 0.08, 4, false), material);
-	modelGroup.add(tube);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(0.16, headHeight, 8), material);
-	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
+	addRoutedArrow([
+		[sourceRight, source.y, z],
+		[gapX, source.y, z],
+		[gapX, target.y, z],
+		[targetLeft, target.y, z],
+	], 0xa9c6e8, 0.5, 0.09, 0.42, 0.16, flowKey);
 }
 
 function skeletonDetails(node, isWeight = false, tensorInfo = null) {
@@ -1726,6 +2270,12 @@ function skeletonDetails(node, isWeight = false, tensorInfo = null) {
 			details.formula = attrs.operation || '';
 			break;
 	}
+	const headInfo = tensorInfo && Array.isArray(tensorInfo.shape) ? skeletonHeadInfo(node, tensorInfo.shape) : null;
+	if (headInfo && headInfo.heads > 16) {
+		details.meta = headInfo.grouped
+			? `${headInfo.heads} heads · ${headInfo.slabs} groups of ${headInfo.groupSize}`
+			: `${headInfo.heads} heads · expanded individually`;
+	}
 	return details;
 }
 
@@ -1746,19 +2296,50 @@ function skeletonHeadInfo(node, shape) {
 	} else if (Number.isFinite(attrs.heads) && shape[0] === attrs.heads) {
 		axis = 0;
 		heads = shape[0];
-	} else if (HEAD_OPS.has(node.op) && shape[0] >= 2 && shape[0] <= 16) {
+	} else if (HEAD_OPS.has(node.op) && shape[0] >= 2) {
 		axis = 0;
 		heads = shape[0];
-	} else if (Number.isFinite(attrs.head_dim) && shape[0] >= 2 && shape[0] <= 16) {
+	} else if (Number.isFinite(attrs.head_dim) && shape[0] >= 2) {
 		axis = 0;
 		heads = shape[0];
 	}
-	if (axis < 0 || heads < 2 || heads > 16) return null;
+	if (axis < 0 || heads < 2) return null;
+	const grouped = heads > 16 && !expandAllHeads;
+	const slabs = grouped ? 8 : heads;
 	return {
 		axis,
 		heads,
+		slabs,
+		grouped,
+		groupSize: heads / slabs,
 		faceShape: shape.filter((_, index) => index !== axis),
 	};
+}
+
+function maxSkeletonHeads(skeleton) {
+	let maxHeads = 1;
+	for (const node of skeleton.graph.nodes) {
+		const info = skeleton.tensors[node.output];
+		if (!info || !Array.isArray(info.shape) || info.shape.length !== 3) continue;
+		const attrs = node.attrs || {};
+		let heads = 0;
+		if (Number.isFinite(attrs.head_axis)) heads = info.shape[attrs.head_axis];
+		else if (Number.isFinite(attrs.heads) && info.shape[0] === attrs.heads) heads = attrs.heads;
+		else if (HEAD_OPS.has(node.op) && info.shape[0] >= 2) heads = info.shape[0];
+		else if (Number.isFinite(attrs.head_dim) && info.shape[0] >= 2) heads = info.shape[0];
+		maxHeads = Math.max(maxHeads, heads);
+	}
+	return maxHeads;
+}
+
+function updateHeadToggle(skeleton) {
+	if (!headToggleButton) return;
+	const maxHeads = maxSkeletonHeads(skeleton);
+	const hasLargeHeads = maxHeads > 16;
+	headToggleButton.hidden = !hasLargeHeads;
+	if (hasLargeHeads) {
+		headToggleButton.textContent = expandAllHeads ? 'Group heads' : `Expand all ${maxHeads} heads`;
+	}
 }
 
 function addLayerSchedule(schedule, model = {}) {
@@ -1816,6 +2397,10 @@ function addLayerSchedule(schedule, model = {}) {
 			);
 			tile.position.set(x, tileY, 0);
 			modelGroup.add(tile);
+			flowLayerTiles.set(item.layer, {
+				material: tile.material,
+				baseColor: tile.material.color.getHex(),
+			});
 			const letter = item.attention === 'full' ? 'F' : item.attention === 'compressed' ? 'C' : 'S';
 			addLabel(letter, x, tileY, 1.05, {
 				section: true,
@@ -1880,6 +2465,7 @@ function renderSkeleton(skeleton) {
 	currentView = 'skeleton';
 	clearScene();
 	stage.classList.add('llm-skeleton-mode');
+	stage.classList.toggle('llm-3d-mode', branchView3D);
 	document.body.classList.add('llm-skeleton-active');
 	const weightAccent = currentTheme === 'dark' ? 0xfbbf24 : 0xb45309;
 	const nodes = skeleton.graph.nodes;
@@ -1899,6 +2485,17 @@ function renderSkeleton(skeleton) {
 		if (node.section === 'output') return 'output';
 		return `layer:${node.layer}`;
 	};
+	const branchFor = (node) => {
+		const id = String(node.id || '').toLowerCase();
+		if (node.section === 'mlp') return 'mlp';
+		if (node.section === 'output' || node.section === 'embedding') return 'residual';
+		if (/\.wq|\.q_|q_norm|q_rope|q_reshape|index_q/.test(id)) return 'q';
+		if (/wkv|kv_|window_|\.k_|k_norm|k_reshape|k_repeat|compressed|ckv|cscore|index_k|compress/.test(id)) return 'k';
+		if (/\.v_|v_norm|v_read|v_reshape|v_repeat/.test(id)) return 'v';
+		if (/qk|score|softmax|weighted|concat|o_|attn_out|sparse_attn|attn_residual|ple|post_attn/.test(id)) return 'attention';
+		return 'residual';
+	};
+	const branchZ = { q: -14, k: -8, v: -2, attention: 4, mlp: 10, residual: 0 };
 	const columnOrder = [
 		{ key: 'embedding', label: 'Embedding' },
 		...presentLayers.map((index) => ({
@@ -1917,10 +2514,10 @@ function renderSkeleton(skeleton) {
 
 	const nodeItems = new Map();
 	const weightItems = new Map();
-	const columnGap = 12;
-	const rankGap = 4.5;
+	const columnGap = branchView3D ? 12 : 18;
+	const rankGap = branchView3D ? 9.0 : 6.0;
 	const labelSpace = 2.2;
-	const itemGap = 3.2;
+	const itemGap = branchView3D ? 2.4 : 4.5;
 	const headerHeight = 4.5;
 	let totalWidth = 0;
 	for (const meta of columnOrder) {
@@ -1946,8 +2543,80 @@ function renderSkeleton(skeleton) {
 		}
 		const rankNumbers = [...localGroups.keys()].sort((a, b) => a - b);
 		let cursor = headerHeight;
+		// Sugiyama ordering: real nodes plus dummy nodes for long edges.
+		const orderByRank = new Map();
+		const preds = new Map();
+		const succs = new Map();
+		const addOrderItem = (rank, id) => {
+			if (!orderByRank.has(rank)) orderByRank.set(rank, []);
+			if (!orderByRank.get(rank).includes(id)) orderByRank.get(rank).push(id);
+		};
+		for (const rank of rankNumbers) {
+			orderByRank.set(rank, []);
+			for (const node of localGroups.get(rank)) addOrderItem(rank, node.id);
+		}
+		for (const edge of skeleton.graph.edges) {
+			if (!nodeSet.has(edge.from) || !nodeSet.has(edge.to)) continue;
+			const sourceRank = localRank.get(edge.from);
+			const targetRank = localRank.get(edge.to);
+			if (sourceRank === undefined || targetRank === undefined || targetRank <= sourceRank) continue;
+			if (targetRank - sourceRank === 1) {
+				if (!preds.has(edge.to)) preds.set(edge.to, []);
+				if (!succs.has(edge.from)) succs.set(edge.from, []);
+				preds.get(edge.to).push(edge.from);
+				succs.get(edge.from).push(edge.to);
+				continue;
+			}
+			let previous = edge.from;
+			for (let rank = sourceRank + 1; rank < targetRank; rank++) {
+				const dummy = `__dummy__${edge.from}__${edge.to}__${rank}`;
+				addOrderItem(rank, dummy);
+				if (!preds.has(dummy)) preds.set(dummy, []);
+				if (!succs.has(dummy)) succs.set(dummy, []);
+				preds.get(dummy).push(previous);
+				if (!succs.has(previous)) succs.set(previous, []);
+				succs.get(previous).push(dummy);
+				previous = dummy;
+			}
+			if (!preds.has(edge.to)) preds.set(edge.to, []);
+			if (!succs.has(previous)) succs.set(previous, []);
+			preds.get(edge.to).push(previous);
+			succs.get(previous).push(edge.to);
+		}
+		const positionOf = (rank, id) => {
+			const index = (orderByRank.get(rank) || []).indexOf(id);
+			return index < 0 ? null : index;
+		};
+		for (let sweep = 0; sweep < 6; sweep++) {
+			const down = sweep % 2 === 0;
+			const ranks = down ? [...rankNumbers].slice(1) : [...rankNumbers].reverse().slice(0, -1);
+			for (const rank of ranks) {
+				const previousRank = down ? rank - 1 : rank + 1;
+				const neighbors = down ? preds : succs;
+				const order = orderByRank.get(rank) || [];
+				order.sort((a, b) => {
+					const bary = (id) => {
+						const values = (neighbors.get(id) || [])
+							.map((neighbor) => positionOf(previousRank, neighbor))
+							.filter((value) => value !== null);
+						return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+					};
+					const av = bary(a), bv = bary(b);
+					if (av === null && bv === null) return 0;
+					if (av === null) return 1;
+					if (bv === null) return -1;
+					return av - bv;
+				});
+			}
+		}
+		const orderIndex = new Map();
+		for (const [rank, ids] of orderByRank) {
+			ids.forEach((id, index) => orderIndex.set(id, { rank, index }));
+		}
+
 		for (const rank of rankNumbers) {
 			const groupNodes = localGroups.get(rank);
+			groupNodes.sort((a, b) => (orderIndex.get(a.id)?.index ?? 0) - (orderIndex.get(b.id)?.index ?? 0));
 			const groupItems = [];
 			for (const node of groupNodes) {
 				const outputInfo = skeleton.tensors[node.output];
@@ -1969,6 +2638,7 @@ function renderSkeleton(skeleton) {
 					kindClass: 'processed',
 					columnKey: meta.key,
 					rank,
+					branch: branchFor(node),
 				};
 				const weightId = node.attrs && node.attrs.weight;
 				if (weightId && skeleton.tensors[weightId]) {
@@ -1987,7 +2657,7 @@ function renderSkeleton(skeleton) {
 						kindClass: 'weight',
 						columnKey: meta.key,
 						rank,
-					};
+						};
 					groupItems.push(weight);
 					weightItems.set(node.id, weight);
 				}
@@ -2002,10 +2672,25 @@ function renderSkeleton(skeleton) {
 				const slotW = item.slotW || item.w;
 				item.relX = itemX + slotW / 2;
 				item.y = centerY;
+				item.z = 0;
 				itemX += slotW + itemGap;
 			}
+			if (branchView3D) {
+				const mainNodes = groupItems.filter((item) => item.kind === 'node');
+				mainNodes.forEach((item, index) => {
+					const offset = index - (mainNodes.length - 1) / 2;
+					item.z = offset * 10.0;
+					item.relX = 0;
+				});
+				for (const item of groupItems) {
+					if (item.kind !== 'weight') continue;
+					const main = mainNodes.find((node) => node.node.id === item.node.id);
+					item.z = (main ? main.z : 0) - 4.0;
+					item.relX = (main ? main.relX : 0) - 6.0;
+				}
+			}
 			column.items.push(...groupItems);
-			column.width = Math.max(column.width || 0, groupWidth);
+			column.width = branchView3D ? 26 : Math.max(column.width || 0, groupWidth);
 			cursor += labelSpace + maxH + rankGap;
 		}
 		column.height = cursor;
@@ -2023,6 +2708,7 @@ function renderSkeleton(skeleton) {
 		columnX += (column.width || 0) + columnGap;
 	}
 
+
 	for (const item of [...nodeItems.values(), ...weightItems.values()]) {
 		const sectionColor = item.kind === 'weight'
 			? (SKELETON_WEIGHT_COLORS[currentTheme] || SKELETON_WEIGHT_COLORS.dark)
@@ -2037,20 +2723,21 @@ function renderSkeleton(skeleton) {
 		const outlineColor = item.kind === 'weight' ? weightAccent : COLORS.line;
 		let mesh;
 		if (item.headInfo) {
-			const step = HEAD_STACK_DEPTH / item.headInfo.heads;
-			const slabDepth = Math.max(0.07, step * 0.28);
+			const stackDepth = headStackDepth(item);
+			const step = stackDepth / item.headInfo.slabs;
+			const slabDepth = Math.max(0.055, step * 0.24);
 			const geometry = new THREE.BoxGeometry(item.w, item.h, slabDepth);
-			mesh = new THREE.InstancedMesh(geometry, material, item.headInfo.heads);
+			mesh = new THREE.InstancedMesh(geometry, material, item.headInfo.slabs);
 			const dummy = new THREE.Object3D();
-			for (let index = 0; index < item.headInfo.heads; index++) {
-				dummy.position.set(0, 0, -HEAD_STACK_DEPTH / 2 + (index + 0.5) * step);
+			for (let index = 0; index < item.headInfo.slabs; index++) {
+				dummy.position.set(0, 0, -stackDepth / 2 + (index + 0.5) * step);
 				dummy.updateMatrix();
 				mesh.setMatrixAt(index, dummy.matrix);
 			}
 			mesh.instanceMatrix.needsUpdate = true;
 			const shade = new THREE.Color();
-			for (let index = 0; index < item.headInfo.heads; index++) {
-				const amount = item.headInfo.heads === 1 ? 1 : index / (item.headInfo.heads - 1);
+			for (let index = 0; index < item.headInfo.slabs; index++) {
+				const amount = item.headInfo.slabs === 1 ? 1 : index / (item.headInfo.slabs - 1);
 				shade.setScalar(0.72 + amount * 0.28);
 				mesh.setColorAt(index, shade);
 			}
@@ -2063,9 +2750,9 @@ function renderSkeleton(skeleton) {
 				opacity: 0.2,
 				depthWrite: false,
 			});
-			const wire = new THREE.InstancedMesh(wireGeometry, wireMaterial, item.headInfo.heads);
-			for (let index = 0; index < item.headInfo.heads; index++) {
-				dummy.position.set(0, 0, -HEAD_STACK_DEPTH / 2 + (index + 0.5) * step);
+			const wire = new THREE.InstancedMesh(wireGeometry, wireMaterial, item.headInfo.slabs);
+			for (let index = 0; index < item.headInfo.slabs; index++) {
+				dummy.position.set(0, 0, -stackDepth / 2 + (index + 0.5) * step);
 				dummy.updateMatrix();
 				wire.setMatrixAt(index, dummy.matrix);
 			}
@@ -2075,15 +2762,15 @@ function renderSkeleton(skeleton) {
 		} else {
 			mesh = new THREE.Mesh(new THREE.BoxGeometry(item.w, item.h, 0.8), material);
 		}
-		mesh.position.set(item.x, item.y, 0);
+		mesh.position.set(item.x, item.y, item.z || 0);
 		mesh.frustumCulled = false;
-		const outlineDepth = item.headInfo ? HEAD_STACK_DEPTH + 0.04 : 0.84;
+		const outlineDepth = item.headInfo ? headStackDepth(item) + 0.04 : 0.84;
 		const outline = new THREE.LineSegments(
 			new THREE.EdgesGeometry(new THREE.BoxGeometry(item.w + 0.035, item.h + 0.035, outlineDepth)),
 			new THREE.LineBasicMaterial({
 				color: outlineColor,
 				transparent: true,
-				opacity: item.kind === 'weight' ? 0.95 : 0.5,
+				opacity: item.kind === 'weight' ? 0.95 : (item.headInfo && item.headInfo.heads > 16 ? 0.72 : 0.5),
 				depthWrite: false,
 			})
 		);
@@ -2108,42 +2795,87 @@ function renderSkeleton(skeleton) {
 		modelGroup.add(mesh);
 		blockMeshes.push(mesh);
 		item.mesh = mesh;
-		item.labelObject = addLabel(item.label, item.x, item.y + item.h / 2 + 0.55, 0.95, {
+		item.visualMaterial = material;
+		item.visualMesh = mesh;
+		item.labelObject = addLabel(item.label, item.x, item.y + item.h / 2 + 0.55, (item.z || 0) + 0.95, {
 			kind: item.kindClass,
 			major: item.kind === 'node' || item.kind === 'weight',
 		});
 	}
 
+	const router = createRouter([...nodeItems.values(), ...weightItems.values()]);
+	for (const edge of skeleton.graph.edges) {
+		const source = nodeItems.get(edge.from);
+		const target = nodeItems.get(edge.to);
+		if (!source || !target) continue;
+		const flowKey = `${edge.from}->${edge.to}:${edge.tensor}`;
+		const rankDiff = Math.abs((target.rank || 0) - (source.rank || 0));
+		const route = branchView3D ? null : (rankDiff > 1 ? router.route(source, target) : null);
+		addSkeletonEdge(source, target, false, flowKey, route);
+	}
+
 	for (const node of nodes) {
 		const target = nodeItems.get(node.id);
 		if (!target) continue;
-		for (const input of node.inputs) {
-			const producer = producerByTensor.get(input);
-			if (!producer) continue;
-			const source = nodeItems.get(producer);
-			if (!source) continue;
-			if (source.columnKey === target.columnKey) addSkeletonEdge(source, target);
-			else addSkeletonCrossArrow(source, target);
-		}
 		const weight = weightItems.get(node.id);
-		if (weight) addSkeletonEdge(weight, target, true);
+		if (weight) addWeightArrow(weight, target);
 	}
 
-	let previousResidual = null;
-	let previousColumn = null;
-	for (const meta of columnOrder) {
-		const column = columns.get(meta.key);
-		if (!column) continue;
-		const inputNode = column.nodes.find((node) => node.op === 'input');
-		if (previousResidual && previousColumn && inputNode) {
-			addResidualArrow(previousResidual, nodeItems.get(inputNode.id), previousColumn, column);
+	const repeatDetails = (skeleton.model && skeleton.model.layer_details) || {};
+	const repeatSchedule = (skeleton.model && Array.isArray(skeleton.model.layer_schedule)) ? skeleton.model.layer_schedule : [];
+	const repeatSignature = (entry) => `${entry.attention || ''}|${entry.kv || 'none'}|${Boolean(entry.engram)}`;
+	const templateBySignature = new Map(
+		Object.entries(repeatDetails).map(([layer, detail]) => [repeatSignature(detail), Number(layer)])
+	);
+	const templateList = Object.entries(repeatDetails).map(([layer, detail]) => ({ layer: Number(layer), ...detail }));
+	const templateFor = (entry) => {
+		const exact = templateBySignature.get(repeatSignature(entry));
+		if (exact !== undefined) return exact;
+		const byAttention = templateList.find((detail) => detail.attention === entry.attention);
+		return byAttention ? byAttention.layer : templateList[0]?.layer ?? 0;
+	};
+	const maxRun = new Map();
+	let previousTemplate = null;
+	let currentRun = 0;
+	for (const entry of repeatSchedule) {
+		const template = templateFor(entry);
+		if (template === previousTemplate) currentRun += 1;
+		else {
+			previousTemplate = template;
+			currentRun = 1;
 		}
-		const residualNode = [...column.nodes].reverse().find((node) => node.section === 'mlp' && (node.op === 'residual_add' || node.op === 'hc_post'));
-		if (residualNode) {
-			previousResidual = nodeItems.get(residualNode.id);
-			previousColumn = column;
-		}
+		maxRun.set(template, Math.max(maxRun.get(template) || 1, currentRun));
 	}
+	const repeatedTemplates = [...maxRun.entries()].filter(([, run]) => run > 1).map(([template]) => template);
+
+	for (const template of repeatedTemplates) {
+		const column = columns.get(`layer:${template}`);
+		if (!column) continue;
+		const sourceNode = [...column.nodes].reverse().find((node) => node.section === 'mlp' && (node.op === 'residual_add' || node.op === 'hc_post'));
+		const targetNode = column.nodes.find((node) => node.op === 'input') ||
+			[...column.nodes]
+				.filter((node) => node.section === 'attention' || node.section === 'mlp')
+				.sort((a, b) => (nodeItems.get(b.id)?.y || 0) - (nodeItems.get(a.id)?.y || 0))[0];
+		if (!sourceNode || !targetNode) continue;
+		const source = nodeItems.get(sourceNode.id);
+		const target = nodeItems.get(targetNode.id);
+		if (!source || !target || source === target) continue;
+		const xOut = column.right + 5.0;
+		const z = (source.z || 0) + 0.6;
+		addRoutedArrow([
+			[source.x + source.w / 2, source.y, z],
+			[xOut, source.y, z],
+			[xOut, target.y, z],
+			[target.x + target.w / 2, target.y, z],
+		], 0x38bdf8, 0.38, 0.07, 0.45, 0.18);
+		addLabel(`repeat ×${maxRun.get(template)}`, xOut + 2.0, (source.y + target.y) / 2, 0.95, {
+			section: true,
+			centerX: 0.5,
+			centerY: 0.5,
+		});
+	}
+
+	setupFlow(skeleton, nodeItems);
 
 	const scheduleByLayer = new Map(
 		((skeleton.model && skeleton.model.layer_schedule) || []).map((item) => [item.layer, item])
@@ -2196,6 +2928,7 @@ function renderSkeleton(skeleton) {
 			`${representative ? `${presentLayers.length} operation variants · ${totalLayers}-layer order above` : `${presentLayers.length} layers shown`} · sequence ${sequenceLength}`,
 		];
 	updateModelCard(`${modelName} · data-flow skeleton`, cardLines);
+	updateHeadToggle(skeleton);
 	finalizeBuild();
 	setPanelStatus(`Rendered data-flow skeleton · ${totalLayers} layers · ${nodes.length} ops · ${skeleton.graph.edges.length} edges · shape-only weights + activations.`);
 }
@@ -2228,7 +2961,7 @@ function configureCamera() {
 	const fitHeight = size.y / (2 * Math.tan(verticalFov / 2));
 	const fitWidth = size.x / (2 * Math.tan(verticalFov / 2) * camera.aspect);
 	const distance = Math.max(fitHeight, fitWidth) * 1.08;
-	const direction = new THREE.Vector3(1.1, 0.35, 0.9).normalize();
+	const direction = branchView3D ? new THREE.Vector3(1.55, 0.5, 1.35).normalize() : new THREE.Vector3(1.1, 0.35, 0.9).normalize();
 	camera.position.copy(center).add(direction.multiplyScalar(distance));
 	controls.target.copy(center);
 	controls.minDistance = distance * 0.01;
@@ -2429,6 +3162,35 @@ if (window.matchMedia('(max-width: 800px)').matches) {
 
 resetButton.addEventListener('click', resetView);
 
+if (headToggleButton) {
+	headToggleButton.addEventListener('click', () => {
+		expandAllHeads = !expandAllHeads;
+		if (currentSkeleton) renderSkeleton(currentSkeleton);
+	});
+}
+
+if (flowToggleButton) {
+	flowToggleButton.addEventListener('click', () => {
+		if (flowRunning) {
+			pauseFlow();
+		} else {
+			startFlow();
+		}
+	});
+}
+
+if (flowSpeedInput) {
+	flowSpeedInput.addEventListener('input', updateFlowSpeed);
+}
+
+if (branch3DButton) {
+	branch3DButton.addEventListener('click', () => {
+		branchView3D = !branchView3D;
+		if (branch3DButton) branch3DButton.textContent = branchView3D ? 'Flat layout' : '3D QKV stack';
+		if (currentSkeleton) renderSkeleton(currentSkeleton);
+	});
+}
+
 function validateSkeleton(skeleton) {
 	if (!skeleton || typeof skeleton !== 'object') throw new Error('Skeleton must be a JSON object.');
 	if (!skeleton.graph || !Array.isArray(skeleton.graph.nodes)) throw new Error('Skeleton is missing graph.nodes.');
@@ -2553,8 +3315,39 @@ if (openSkeletonButton && skeletonFileInput) {
 	});
 }
 
+function cull3DLabels(now) {
+	const labels = stage.querySelectorAll('.llm-label');
+	if (!branchView3D) {
+		for (const label of labels) label.classList.remove('llm-label--culled');
+		return;
+	}
+	if (now - lastLabelCull < 100) return;
+	lastLabelCull = now;
+	const entries = [...labels]
+		.filter((label) => label.offsetParent !== null)
+		.map((label, index) => ({
+			label,
+			index,
+			priority: label.classList.contains('llm-label--flow-active') ? 100 :
+				(label.classList.contains('llm-label--section') ? 50 :
+					(label.classList.contains('llm-label--weight') ? 20 : 30)),
+		}))
+		.sort((a, b) => (b.priority - a.priority) || (a.index - b.index));
+	const occupied = [];
+	for (const entry of entries) {
+		const rect = entry.label.getBoundingClientRect();
+		const overlaps = occupied.some((other) => !(
+			rect.right < other.left - 2 || rect.left > other.right + 2 ||
+			rect.bottom < other.top - 2 || rect.top > other.bottom + 2
+		));
+		entry.label.classList.toggle('llm-label--culled', overlaps);
+		if (!overlaps) occupied.push(rect);
+	}
+}
+
 function animate() {
 	controls.update();
+	updateFlowPulses(performance.now());
 	const distance = camera.position.distanceTo(controls.target);
 	const labelScale = THREE.MathUtils.clamp(initialDistance / distance, 0.35, 2.4);
 	if (Math.abs(labelScale - currentLabelScale) > 0.01) {
@@ -2563,6 +3356,7 @@ function animate() {
 	}
 	renderer.render(scene, camera);
 	labelRenderer.render(scene, camera);
+	cull3DLabels(performance.now());
 }
 
 let currentTheme = 'light';

@@ -381,6 +381,7 @@
 .llm-label-layer{
 	position: absolute;
 	inset: 0;
+	z-index: 2;
 	pointer-events: none;
 	overflow: hidden;
 }
@@ -407,11 +408,11 @@
 .llm-label{
 	box-sizing: border-box;
 	max-width: 24em;
-	padding: 0.12em 0.5em;
-	border: 0.09em solid rgba(157, 167, 181, 0.32);
-	border-radius: 0.4em;
-	background: rgba(250, 251, 253, 0.92);
-	color: #374151;
+	padding: 0.08em 0.25em;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--llm-label-color, #374151);
 	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 	font-size: calc(10px * var(--label-scale, 1));
 	font-weight: 500;
@@ -419,16 +420,14 @@
 	letter-spacing: 0.01em;
 	white-space: nowrap;
 	text-align: center;
-	box-shadow: 0 0.1em 0.2em rgba(38, 48, 66, 0.07);
+	text-shadow: 0 1px 2px rgba(255, 255, 255, 0.7);
+	box-shadow: none;
 	transition: opacity 140ms ease;
 }
 
-.llm-label--weight{
-	border-left: 0.18em solid #5b74ea;
-}
-
+.llm-label--weight,
 .llm-label--processed{
-	border-left: 0.18em solid #63c57a;
+	border: 0;
 }
 
 .llm-label--minor{
@@ -554,7 +553,7 @@
 
 .llm-tooltip{
 	position: absolute;
-	z-index: 30;
+	z-index: 100;
 	max-width: 340px;
 	padding: 6px 9px 7px;
 	border-radius: 5px;
@@ -1061,7 +1060,9 @@
 }
 
 .llm-page.llm-dark .llm-label{
-	box-shadow: 0 0.1em 0.2em rgba(0, 0, 0, 0.24);
+	color: var(--llm-label-color, #e5e7eb);
+	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 5px rgba(0, 0, 0, 0.7);
+	box-shadow: none;
 }
 
 .llm-page.llm-dark .llm-theme-toggle{
@@ -1078,15 +1079,15 @@
 
 #llm-viewport.llm-skeleton-mode .llm-label{
 	display: block;
-	font-size: calc(7.5px * var(--label-scale, 1));
+	font-size: calc(6.2px * var(--label-scale, 1));
 }
 
 #llm-viewport.llm-skeleton-mode .llm-label--long{
-	font-size: calc(6.8px * var(--label-scale, 1));
+	font-size: calc(5.6px * var(--label-scale, 1));
 }
 
 #llm-viewport.llm-skeleton-mode .llm-label--very-long{
-	font-size: calc(6.1px * var(--label-scale, 1));
+	font-size: calc(5.0px * var(--label-scale, 1));
 }
 
 #llm-viewport.llm-skeleton-mode .llm-label--minor{
@@ -1094,11 +1095,11 @@
 }
 
 #llm-viewport.llm-skeleton-mode .llm-label--section{
-	font-size: calc(6.5px * var(--label-scale, 1));
+	font-size: calc(5.5px * var(--label-scale, 1));
 }
 
 #llm-viewport.llm-skeleton-mode .llm-label--section.llm-label--long{
-	font-size: calc(6.1px * var(--label-scale, 1));
+	font-size: calc(5.2px * var(--label-scale, 1));
 }
 
 .llm-tooltip-op{
@@ -1355,3 +1356,77 @@
 }
 
 
+
+.llm-head-toggle{
+	top: 58px;
+}
+
+@media (max-width: 800px){
+	.llm-head-toggle{
+		top: 50px;
+	}
+}
+
+
+
+.llm-flow-toggle{
+	top: 98px;
+}
+
+@media (max-width: 800px){
+	.llm-flow-toggle{
+		top: 88px;
+	}
+}
+
+.llm-label--flow-active{
+	color: #86efac !important;
+	text-shadow: 0 0 6px rgba(34, 197, 94, 0.8) !important;
+}
+
+.llm-flow-status{
+	position: absolute;
+	left: 50%;
+	bottom: 64px;
+	z-index: 6;
+	padding: 5px 12px;
+	transform: translateX(-50%);
+	border: 1px solid rgba(74, 222, 128, 0.35);
+	border-radius: 999px;
+	background: rgba(15, 23, 35, 0.86);
+	color: #86efac;
+	font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+	font-size: 10px;
+	letter-spacing: 0.02em;
+	pointer-events: none;
+	white-space: nowrap;
+}
+
+.llm-flow-status[hidden]{
+	display: none;
+}
+
+.llm-flow-speed-control{
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+
+.llm-flow-speed{
+	width: 100%;
+	accent-color: #5b74ea;
+}
+
+.llm-3d-toggle{
+	top: 138px;
+}
+
+@media (max-width: 800px){
+	.llm-3d-toggle{
+		top: 126px;
+	}
+}
+
+.llm-label--culled{
+	visibility: hidden;
+}

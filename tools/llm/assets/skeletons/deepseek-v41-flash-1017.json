@@ -1085,7 +1085,7 @@
         "section": "embedding",
         "layer": 1,
         "inputs": [
-          "L1.residual_engram",
+          "L1.input",
           "L1.engram"
         ],
         "output": "L1.residual_engram",
@@ -2883,887 +2883,1112 @@
       {
         "from": "embed.lookup",
         "to": "embed.hc_expand",
-        "tensor": "embed.output"
+        "tensor": "embed.output",
+        "kind": "data"
       },
       {
         "from": "embed.hc_expand",
         "to": "L0.hc_pre_attn_op",
-        "tensor": "embed.hc"
+        "tensor": "embed.hc",
+        "kind": "data"
       },
       {
         "from": "L0.hc_pre_attn_op",
         "to": "L0.attn_norm",
-        "tensor": "L0.hc_pre_attn"
+        "tensor": "L0.hc_pre_attn",
+        "kind": "data"
       },
       {
         "from": "L0.attn_norm",
         "to": "L0.wq_a",
-        "tensor": "L0.attn_norm"
+        "tensor": "L0.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.wq_a",
         "to": "L0.q_norm",
-        "tensor": "L0.qr"
+        "tensor": "L0.qr",
+        "kind": "data"
       },
       {
         "from": "L0.q_norm",
         "to": "L0.wq_b",
-        "tensor": "L0.q_norm"
+        "tensor": "L0.q_norm",
+        "kind": "data"
       },
       {
         "from": "L0.wq_b",
         "to": "L0.q_reshape",
-        "tensor": "L0.q"
+        "tensor": "L0.q",
+        "kind": "data"
       },
       {
         "from": "L0.q_reshape",
         "to": "L0.q_rope_op",
-        "tensor": "L0.q_heads"
+        "tensor": "L0.q_heads",
+        "kind": "data"
       },
       {
         "from": "L0.attn_norm",
         "to": "L0.wkv",
-        "tensor": "L0.attn_norm"
+        "tensor": "L0.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.wkv",
         "to": "L0.kv_norm",
-        "tensor": "L0.kv"
+        "tensor": "L0.kv",
+        "kind": "data"
       },
       {
         "from": "L0.kv_norm",
         "to": "L0.window_rope",
-        "tensor": "L0.kv_norm"
+        "tensor": "L0.kv_norm",
+        "kind": "data"
       },
       {
         "from": "L0.window_rope",
         "to": "L0.kv_concat",
-        "tensor": "L0.window_kv"
+        "tensor": "L0.window_kv",
+        "kind": "data"
       },
       {
         "from": "L0.q_rope_op",
         "to": "L0.sparse_attn",
-        "tensor": "L0.q_rope"
+        "tensor": "L0.q_rope",
+        "kind": "data"
       },
       {
         "from": "L0.kv_concat",
         "to": "L0.sparse_attn",
-        "tensor": "L0.attention_kv"
+        "tensor": "L0.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L0.sparse_attn",
         "to": "L0.softmax",
-        "tensor": "L0.scores"
+        "tensor": "L0.scores",
+        "kind": "data"
       },
       {
         "from": "L0.softmax",
         "to": "L0.weighted_values",
-        "tensor": "L0.probs"
+        "tensor": "L0.probs",
+        "kind": "data"
       },
       {
         "from": "L0.kv_concat",
         "to": "L0.weighted_values",
-        "tensor": "L0.attention_kv"
+        "tensor": "L0.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L0.weighted_values",
         "to": "L0.o_concat",
-        "tensor": "L0.weighted"
+        "tensor": "L0.weighted",
+        "kind": "data"
       },
       {
         "from": "L0.o_concat",
         "to": "L0.o_rope_op",
-        "tensor": "L0.o_concat"
+        "tensor": "L0.o_concat",
+        "kind": "data"
       },
       {
         "from": "L0.o_rope_op",
         "to": "L0.o_group",
-        "tensor": "L0.o_rope"
+        "tensor": "L0.o_rope",
+        "kind": "data"
       },
       {
         "from": "L0.o_group",
         "to": "L0.wo_a",
-        "tensor": "L0.o_group"
+        "tensor": "L0.o_group",
+        "kind": "data"
       },
       {
         "from": "L0.wo_a",
         "to": "L0.o_flatten",
-        "tensor": "L0.o_a"
+        "tensor": "L0.o_a",
+        "kind": "data"
       },
       {
         "from": "L0.o_flatten",
         "to": "L0.wo_b",
-        "tensor": "L0.o_flat"
+        "tensor": "L0.o_flat",
+        "kind": "data"
       },
       {
         "from": "L0.wo_b",
         "to": "L0.hc_post_attn_op",
-        "tensor": "L0.attn_out"
+        "tensor": "L0.attn_out",
+        "kind": "data"
       },
       {
         "from": "embed.hc_expand",
         "to": "L0.hc_post_attn_op",
-        "tensor": "embed.hc"
+        "tensor": "embed.hc",
+        "kind": "data"
       },
       {
         "from": "L0.hc_post_attn_op",
         "to": "L0.hc_pre_ffn_op",
-        "tensor": "L0.hc_post_attn"
+        "tensor": "L0.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L0.hc_pre_ffn_op",
         "to": "L0.ffn_norm",
-        "tensor": "L0.hc_pre_ffn"
+        "tensor": "L0.hc_pre_ffn",
+        "kind": "data"
       },
       {
         "from": "L0.ffn_norm",
         "to": "L0.moe_gate",
-        "tensor": "L0.ffn_norm"
+        "tensor": "L0.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.moe_gate",
         "to": "L0.route",
-        "tensor": "L0.moe_logits"
+        "tensor": "L0.moe_logits",
+        "kind": "data"
       },
       {
         "from": "L0.ffn_norm",
         "to": "L0.experts",
-        "tensor": "L0.ffn_norm"
+        "tensor": "L0.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.route",
         "to": "L0.experts",
-        "tensor": "L0.moe_route"
+        "tensor": "L0.moe_route",
+        "kind": "data"
       },
       {
         "from": "L0.ffn_norm",
         "to": "L0.shared_gate",
-        "tensor": "L0.ffn_norm"
+        "tensor": "L0.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.ffn_norm",
         "to": "L0.shared_up",
-        "tensor": "L0.ffn_norm"
+        "tensor": "L0.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L0.shared_gate",
         "to": "L0.shared_act",
-        "tensor": "L0.shared_gate"
+        "tensor": "L0.shared_gate",
+        "kind": "data"
       },
       {
         "from": "L0.shared_up",
         "to": "L0.shared_act",
-        "tensor": "L0.shared_up"
+        "tensor": "L0.shared_up",
+        "kind": "data"
       },
       {
         "from": "L0.shared_act",
         "to": "L0.shared_down",
-        "tensor": "L0.shared_act"
+        "tensor": "L0.shared_act",
+        "kind": "data"
       },
       {
         "from": "L0.experts",
         "to": "L0.moe_add",
-        "tensor": "L0.moe_routed"
+        "tensor": "L0.moe_routed",
+        "kind": "data"
       },
       {
         "from": "L0.shared_down",
         "to": "L0.moe_add",
-        "tensor": "L0.shared_down"
+        "tensor": "L0.shared_down",
+        "kind": "data"
       },
       {
         "from": "L0.moe_add",
         "to": "L0.hc_post_ffn_op",
-        "tensor": "L0.moe_out"
+        "tensor": "L0.moe_out",
+        "kind": "data"
       },
       {
         "from": "L0.hc_post_attn_op",
         "to": "L0.hc_post_ffn_op",
-        "tensor": "L0.hc_post_attn"
+        "tensor": "L0.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L1.input_node",
         "to": "L1.engram_lookup",
-        "tensor": "L1.input"
+        "tensor": "L1.input",
+        "kind": "data"
+      },
+      {
+        "from": "L1.input_node",
+        "to": "L1.engram_add",
+        "tensor": "L1.input",
+        "kind": "data"
       },
       {
         "from": "L1.engram_lookup",
         "to": "L1.engram_add",
-        "tensor": "L1.engram"
+        "tensor": "L1.engram",
+        "kind": "data"
       },
       {
         "from": "L1.engram_add",
         "to": "L1.hc_pre_attn_op",
-        "tensor": "L1.residual_engram"
+        "tensor": "L1.residual_engram",
+        "kind": "data"
       },
       {
         "from": "L1.hc_pre_attn_op",
         "to": "L1.attn_norm",
-        "tensor": "L1.hc_pre_attn"
+        "tensor": "L1.hc_pre_attn",
+        "kind": "data"
       },
       {
         "from": "L1.attn_norm",
         "to": "L1.wq_a",
-        "tensor": "L1.attn_norm"
+        "tensor": "L1.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.wq_a",
         "to": "L1.q_norm",
-        "tensor": "L1.qr"
+        "tensor": "L1.qr",
+        "kind": "data"
       },
       {
         "from": "L1.q_norm",
         "to": "L1.wq_b",
-        "tensor": "L1.q_norm"
+        "tensor": "L1.q_norm",
+        "kind": "data"
       },
       {
         "from": "L1.wq_b",
         "to": "L1.q_reshape",
-        "tensor": "L1.q"
+        "tensor": "L1.q",
+        "kind": "data"
       },
       {
         "from": "L1.q_reshape",
         "to": "L1.q_rope_op",
-        "tensor": "L1.q_heads"
+        "tensor": "L1.q_heads",
+        "kind": "data"
       },
       {
         "from": "L1.attn_norm",
         "to": "L1.wkv",
-        "tensor": "L1.attn_norm"
+        "tensor": "L1.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.wkv",
         "to": "L1.kv_norm",
-        "tensor": "L1.kv"
+        "tensor": "L1.kv",
+        "kind": "data"
       },
       {
         "from": "L1.kv_norm",
         "to": "L1.window_rope",
-        "tensor": "L1.kv_norm"
+        "tensor": "L1.kv_norm",
+        "kind": "data"
       },
       {
         "from": "L1.window_rope",
         "to": "L1.kv_concat",
-        "tensor": "L1.window_kv"
+        "tensor": "L1.window_kv",
+        "kind": "data"
       },
       {
         "from": "L1.q_rope_op",
         "to": "L1.sparse_attn",
-        "tensor": "L1.q_rope"
+        "tensor": "L1.q_rope",
+        "kind": "data"
       },
       {
         "from": "L1.kv_concat",
         "to": "L1.sparse_attn",
-        "tensor": "L1.attention_kv"
+        "tensor": "L1.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L1.sparse_attn",
         "to": "L1.softmax",
-        "tensor": "L1.scores"
+        "tensor": "L1.scores",
+        "kind": "data"
       },
       {
         "from": "L1.softmax",
         "to": "L1.weighted_values",
-        "tensor": "L1.probs"
+        "tensor": "L1.probs",
+        "kind": "data"
       },
       {
         "from": "L1.kv_concat",
         "to": "L1.weighted_values",
-        "tensor": "L1.attention_kv"
+        "tensor": "L1.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L1.weighted_values",
         "to": "L1.o_concat",
-        "tensor": "L1.weighted"
+        "tensor": "L1.weighted",
+        "kind": "data"
       },
       {
         "from": "L1.o_concat",
         "to": "L1.o_rope_op",
-        "tensor": "L1.o_concat"
+        "tensor": "L1.o_concat",
+        "kind": "data"
       },
       {
         "from": "L1.o_rope_op",
         "to": "L1.o_group",
-        "tensor": "L1.o_rope"
+        "tensor": "L1.o_rope",
+        "kind": "data"
       },
       {
         "from": "L1.o_group",
         "to": "L1.wo_a",
-        "tensor": "L1.o_group"
+        "tensor": "L1.o_group",
+        "kind": "data"
       },
       {
         "from": "L1.wo_a",
         "to": "L1.o_flatten",
-        "tensor": "L1.o_a"
+        "tensor": "L1.o_a",
+        "kind": "data"
       },
       {
         "from": "L1.o_flatten",
         "to": "L1.wo_b",
-        "tensor": "L1.o_flat"
+        "tensor": "L1.o_flat",
+        "kind": "data"
       },
       {
         "from": "L1.wo_b",
         "to": "L1.hc_post_attn_op",
-        "tensor": "L1.attn_out"
+        "tensor": "L1.attn_out",
+        "kind": "data"
       },
       {
         "from": "L1.engram_add",
         "to": "L1.hc_post_attn_op",
-        "tensor": "L1.residual_engram"
+        "tensor": "L1.residual_engram",
+        "kind": "data"
       },
       {
         "from": "L1.hc_post_attn_op",
         "to": "L1.hc_pre_ffn_op",
-        "tensor": "L1.hc_post_attn"
+        "tensor": "L1.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L1.hc_pre_ffn_op",
         "to": "L1.ffn_norm",
-        "tensor": "L1.hc_pre_ffn"
+        "tensor": "L1.hc_pre_ffn",
+        "kind": "data"
       },
       {
         "from": "L1.ffn_norm",
         "to": "L1.moe_gate",
-        "tensor": "L1.ffn_norm"
+        "tensor": "L1.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.moe_gate",
         "to": "L1.route",
-        "tensor": "L1.moe_logits"
+        "tensor": "L1.moe_logits",
+        "kind": "data"
       },
       {
         "from": "L1.ffn_norm",
         "to": "L1.experts",
-        "tensor": "L1.ffn_norm"
+        "tensor": "L1.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.route",
         "to": "L1.experts",
-        "tensor": "L1.moe_route"
+        "tensor": "L1.moe_route",
+        "kind": "data"
       },
       {
         "from": "L1.ffn_norm",
         "to": "L1.shared_gate",
-        "tensor": "L1.ffn_norm"
+        "tensor": "L1.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.ffn_norm",
         "to": "L1.shared_up",
-        "tensor": "L1.ffn_norm"
+        "tensor": "L1.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L1.shared_gate",
         "to": "L1.shared_act",
-        "tensor": "L1.shared_gate"
+        "tensor": "L1.shared_gate",
+        "kind": "data"
       },
       {
         "from": "L1.shared_up",
         "to": "L1.shared_act",
-        "tensor": "L1.shared_up"
+        "tensor": "L1.shared_up",
+        "kind": "data"
       },
       {
         "from": "L1.shared_act",
         "to": "L1.shared_down",
-        "tensor": "L1.shared_act"
+        "tensor": "L1.shared_act",
+        "kind": "data"
       },
       {
         "from": "L1.experts",
         "to": "L1.moe_add",
-        "tensor": "L1.moe_routed"
+        "tensor": "L1.moe_routed",
+        "kind": "data"
       },
       {
         "from": "L1.shared_down",
         "to": "L1.moe_add",
-        "tensor": "L1.shared_down"
+        "tensor": "L1.shared_down",
+        "kind": "data"
       },
       {
         "from": "L1.moe_add",
         "to": "L1.hc_post_ffn_op",
-        "tensor": "L1.moe_out"
+        "tensor": "L1.moe_out",
+        "kind": "data"
       },
       {
         "from": "L1.hc_post_attn_op",
         "to": "L1.hc_post_ffn_op",
-        "tensor": "L1.hc_post_attn"
+        "tensor": "L1.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L2.input_node",
         "to": "L2.hc_pre_attn_op",
-        "tensor": "L2.input"
+        "tensor": "L2.input",
+        "kind": "data"
       },
       {
         "from": "L2.hc_pre_attn_op",
         "to": "L2.attn_norm",
-        "tensor": "L2.hc_pre_attn"
+        "tensor": "L2.hc_pre_attn",
+        "kind": "data"
       },
       {
         "from": "L2.attn_norm",
         "to": "L2.wq_a",
-        "tensor": "L2.attn_norm"
+        "tensor": "L2.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.wq_a",
         "to": "L2.q_norm",
-        "tensor": "L2.qr"
+        "tensor": "L2.qr",
+        "kind": "data"
       },
       {
         "from": "L2.q_norm",
         "to": "L2.wq_b",
-        "tensor": "L2.q_norm"
+        "tensor": "L2.q_norm",
+        "kind": "data"
       },
       {
         "from": "L2.wq_b",
         "to": "L2.q_reshape",
-        "tensor": "L2.q"
+        "tensor": "L2.q",
+        "kind": "data"
       },
       {
         "from": "L2.q_reshape",
         "to": "L2.q_rope_op",
-        "tensor": "L2.q_heads"
+        "tensor": "L2.q_heads",
+        "kind": "data"
       },
       {
         "from": "L2.attn_norm",
         "to": "L2.wkv",
-        "tensor": "L2.attn_norm"
+        "tensor": "L2.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.wkv",
         "to": "L2.kv_norm",
-        "tensor": "L2.kv"
+        "tensor": "L2.kv",
+        "kind": "data"
       },
       {
         "from": "L2.kv_norm",
         "to": "L2.window_rope",
-        "tensor": "L2.kv_norm"
+        "tensor": "L2.kv_norm",
+        "kind": "data"
       },
       {
         "from": "L2.attn_norm",
         "to": "L2.wkv_c",
-        "tensor": "L2.attn_norm"
+        "tensor": "L2.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.attn_norm",
         "to": "L2.wgate_c",
-        "tensor": "L2.attn_norm"
+        "tensor": "L2.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.wkv_c",
         "to": "L2.compress_pool",
-        "tensor": "L2.ckv"
+        "tensor": "L2.ckv",
+        "kind": "data"
       },
       {
         "from": "L2.wgate_c",
         "to": "L2.compress_pool",
-        "tensor": "L2.cscore"
+        "tensor": "L2.cscore",
+        "kind": "data"
       },
       {
         "from": "L2.compress_pool",
         "to": "L2.compress_norm",
-        "tensor": "L2.compressed_raw"
+        "tensor": "L2.compressed_raw",
+        "kind": "data"
       },
       {
         "from": "L2.compress_norm",
         "to": "L2.compressed_rope_op",
-        "tensor": "L2.compressed_norm"
+        "tensor": "L2.compressed_norm",
+        "kind": "data"
       },
       {
         "from": "L2.q_norm",
         "to": "L2.index_wq",
-        "tensor": "L2.q_norm"
+        "tensor": "L2.q_norm",
+        "kind": "data"
       },
       {
         "from": "L2.index_wq",
         "to": "L2.index_q_reshape",
-        "tensor": "L2.index_q"
+        "tensor": "L2.index_q",
+        "kind": "data"
       },
       {
         "from": "L2.compressed_rope_op",
         "to": "L2.index_wk",
-        "tensor": "L2.compressed_rope"
+        "tensor": "L2.compressed_rope",
+        "kind": "data"
       },
       {
         "from": "L2.index_wk",
         "to": "L2.index_k_norm",
-        "tensor": "L2.index_k"
+        "tensor": "L2.index_k",
+        "kind": "data"
       },
       {
         "from": "L2.index_q_reshape",
         "to": "L2.index_score",
-        "tensor": "L2.index_q_heads"
+        "tensor": "L2.index_q_heads",
+        "kind": "data"
       },
       {
         "from": "L2.index_k_norm",
         "to": "L2.index_score",
-        "tensor": "L2.index_k_norm"
+        "tensor": "L2.index_k_norm",
+        "kind": "data"
       },
       {
         "from": "L2.index_score",
         "to": "L2.index_topk",
-        "tensor": "L2.index_scores"
+        "tensor": "L2.index_scores",
+        "kind": "data"
       },
       {
         "from": "L2.window_rope",
         "to": "L2.kv_concat",
-        "tensor": "L2.window_kv"
+        "tensor": "L2.window_kv",
+        "kind": "data"
       },
       {
         "from": "L2.compressed_rope_op",
         "to": "L2.kv_concat",
-        "tensor": "L2.compressed_rope"
+        "tensor": "L2.compressed_rope",
+        "kind": "data"
       },
       {
         "from": "L2.q_rope_op",
         "to": "L2.sparse_attn",
-        "tensor": "L2.q_rope"
+        "tensor": "L2.q_rope",
+        "kind": "data"
       },
       {
         "from": "L2.kv_concat",
         "to": "L2.sparse_attn",
-        "tensor": "L2.attention_kv"
+        "tensor": "L2.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L2.sparse_attn",
         "to": "L2.softmax",
-        "tensor": "L2.scores"
+        "tensor": "L2.scores",
+        "kind": "data"
       },
       {
         "from": "L2.softmax",
         "to": "L2.weighted_values",
-        "tensor": "L2.probs"
+        "tensor": "L2.probs",
+        "kind": "data"
       },
       {
         "from": "L2.kv_concat",
         "to": "L2.weighted_values",
-        "tensor": "L2.attention_kv"
+        "tensor": "L2.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L2.weighted_values",
         "to": "L2.o_concat",
-        "tensor": "L2.weighted"
+        "tensor": "L2.weighted",
+        "kind": "data"
       },
       {
         "from": "L2.o_concat",
         "to": "L2.o_rope_op",
-        "tensor": "L2.o_concat"
+        "tensor": "L2.o_concat",
+        "kind": "data"
       },
       {
         "from": "L2.o_rope_op",
         "to": "L2.o_group",
-        "tensor": "L2.o_rope"
+        "tensor": "L2.o_rope",
+        "kind": "data"
       },
       {
         "from": "L2.o_group",
         "to": "L2.wo_a",
-        "tensor": "L2.o_group"
+        "tensor": "L2.o_group",
+        "kind": "data"
       },
       {
         "from": "L2.wo_a",
         "to": "L2.o_flatten",
-        "tensor": "L2.o_a"
+        "tensor": "L2.o_a",
+        "kind": "data"
       },
       {
         "from": "L2.o_flatten",
         "to": "L2.wo_b",
-        "tensor": "L2.o_flat"
+        "tensor": "L2.o_flat",
+        "kind": "data"
       },
       {
         "from": "L2.wo_b",
         "to": "L2.hc_post_attn_op",
-        "tensor": "L2.attn_out"
+        "tensor": "L2.attn_out",
+        "kind": "data"
       },
       {
         "from": "L2.input_node",
         "to": "L2.hc_post_attn_op",
-        "tensor": "L2.input"
+        "tensor": "L2.input",
+        "kind": "data"
       },
       {
         "from": "L2.hc_post_attn_op",
         "to": "L2.hc_pre_ffn_op",
-        "tensor": "L2.hc_post_attn"
+        "tensor": "L2.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L2.hc_pre_ffn_op",
         "to": "L2.ffn_norm",
-        "tensor": "L2.hc_pre_ffn"
+        "tensor": "L2.hc_pre_ffn",
+        "kind": "data"
       },
       {
         "from": "L2.ffn_norm",
         "to": "L2.moe_gate",
-        "tensor": "L2.ffn_norm"
+        "tensor": "L2.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.moe_gate",
         "to": "L2.route",
-        "tensor": "L2.moe_logits"
+        "tensor": "L2.moe_logits",
+        "kind": "data"
       },
       {
         "from": "L2.ffn_norm",
         "to": "L2.experts",
-        "tensor": "L2.ffn_norm"
+        "tensor": "L2.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.route",
         "to": "L2.experts",
-        "tensor": "L2.moe_route"
+        "tensor": "L2.moe_route",
+        "kind": "data"
       },
       {
         "from": "L2.ffn_norm",
         "to": "L2.shared_gate",
-        "tensor": "L2.ffn_norm"
+        "tensor": "L2.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.ffn_norm",
         "to": "L2.shared_up",
-        "tensor": "L2.ffn_norm"
+        "tensor": "L2.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L2.shared_gate",
         "to": "L2.shared_act",
-        "tensor": "L2.shared_gate"
+        "tensor": "L2.shared_gate",
+        "kind": "data"
       },
       {
         "from": "L2.shared_up",
         "to": "L2.shared_act",
-        "tensor": "L2.shared_up"
+        "tensor": "L2.shared_up",
+        "kind": "data"
       },
       {
         "from": "L2.shared_act",
         "to": "L2.shared_down",
-        "tensor": "L2.shared_act"
+        "tensor": "L2.shared_act",
+        "kind": "data"
       },
       {
         "from": "L2.experts",
         "to": "L2.moe_add",
-        "tensor": "L2.moe_routed"
+        "tensor": "L2.moe_routed",
+        "kind": "data"
       },
       {
         "from": "L2.shared_down",
         "to": "L2.moe_add",
-        "tensor": "L2.shared_down"
+        "tensor": "L2.shared_down",
+        "kind": "data"
       },
       {
         "from": "L2.moe_add",
         "to": "L2.hc_post_ffn_op",
-        "tensor": "L2.moe_out"
+        "tensor": "L2.moe_out",
+        "kind": "data"
       },
       {
         "from": "L2.hc_post_attn_op",
         "to": "L2.hc_post_ffn_op",
-        "tensor": "L2.hc_post_attn"
+        "tensor": "L2.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L3.input_node",
         "to": "L3.hc_pre_attn_op",
-        "tensor": "L3.input"
+        "tensor": "L3.input",
+        "kind": "data"
       },
       {
         "from": "L3.hc_pre_attn_op",
         "to": "L3.attn_norm",
-        "tensor": "L3.hc_pre_attn"
+        "tensor": "L3.hc_pre_attn",
+        "kind": "data"
       },
       {
         "from": "L3.attn_norm",
         "to": "L3.wq_a",
-        "tensor": "L3.attn_norm"
+        "tensor": "L3.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.wq_a",
         "to": "L3.q_norm",
-        "tensor": "L3.qr"
+        "tensor": "L3.qr",
+        "kind": "data"
       },
       {
         "from": "L3.q_norm",
         "to": "L3.wq_b",
-        "tensor": "L3.q_norm"
+        "tensor": "L3.q_norm",
+        "kind": "data"
       },
       {
         "from": "L3.wq_b",
         "to": "L3.q_reshape",
-        "tensor": "L3.q"
+        "tensor": "L3.q",
+        "kind": "data"
       },
       {
         "from": "L3.q_reshape",
         "to": "L3.q_rope_op",
-        "tensor": "L3.q_heads"
+        "tensor": "L3.q_heads",
+        "kind": "data"
       },
       {
         "from": "L3.attn_norm",
         "to": "L3.wkv",
-        "tensor": "L3.attn_norm"
+        "tensor": "L3.attn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.wkv",
         "to": "L3.kv_norm",
-        "tensor": "L3.kv"
+        "tensor": "L3.kv",
+        "kind": "data"
       },
       {
         "from": "L3.kv_norm",
         "to": "L3.window_rope",
-        "tensor": "L3.kv_norm"
+        "tensor": "L3.kv_norm",
+        "kind": "data"
       },
       {
         "from": "L3.window_rope",
         "to": "L3.kv_concat",
-        "tensor": "L3.window_kv"
+        "tensor": "L3.window_kv",
+        "kind": "data"
       },
       {
         "from": "L3.compressed_read",
         "to": "L3.kv_concat",
-        "tensor": "L3.compressed_cache"
+        "tensor": "L3.compressed_cache",
+        "kind": "data"
       },
       {
         "from": "L3.q_rope_op",
         "to": "L3.sparse_attn",
-        "tensor": "L3.q_rope"
+        "tensor": "L3.q_rope",
+        "kind": "data"
       },
       {
         "from": "L3.kv_concat",
         "to": "L3.sparse_attn",
-        "tensor": "L3.attention_kv"
+        "tensor": "L3.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L3.sparse_attn",
         "to": "L3.softmax",
-        "tensor": "L3.scores"
+        "tensor": "L3.scores",
+        "kind": "data"
       },
       {
         "from": "L3.softmax",
         "to": "L3.weighted_values",
-        "tensor": "L3.probs"
+        "tensor": "L3.probs",
+        "kind": "data"
       },
       {
         "from": "L3.kv_concat",
         "to": "L3.weighted_values",
-        "tensor": "L3.attention_kv"
+        "tensor": "L3.attention_kv",
+        "kind": "data"
       },
       {
         "from": "L3.weighted_values",
         "to": "L3.o_concat",
-        "tensor": "L3.weighted"
+        "tensor": "L3.weighted",
+        "kind": "data"
       },
       {
         "from": "L3.o_concat",
         "to": "L3.o_rope_op",
-        "tensor": "L3.o_concat"
+        "tensor": "L3.o_concat",
+        "kind": "data"
       },
       {
         "from": "L3.o_rope_op",
         "to": "L3.o_group",
-        "tensor": "L3.o_rope"
+        "tensor": "L3.o_rope",
+        "kind": "data"
       },
       {
         "from": "L3.o_group",
         "to": "L3.wo_a",
-        "tensor": "L3.o_group"
+        "tensor": "L3.o_group",
+        "kind": "data"
       },
       {
         "from": "L3.wo_a",
         "to": "L3.o_flatten",
-        "tensor": "L3.o_a"
+        "tensor": "L3.o_a",
+        "kind": "data"
       },
       {
         "from": "L3.o_flatten",
         "to": "L3.wo_b",
-        "tensor": "L3.o_flat"
+        "tensor": "L3.o_flat",
+        "kind": "data"
       },
       {
         "from": "L3.wo_b",
         "to": "L3.hc_post_attn_op",
-        "tensor": "L3.attn_out"
+        "tensor": "L3.attn_out",
+        "kind": "data"
       },
       {
         "from": "L3.input_node",
         "to": "L3.hc_post_attn_op",
-        "tensor": "L3.input"
+        "tensor": "L3.input",
+        "kind": "data"
       },
       {
         "from": "L3.hc_post_attn_op",
         "to": "L3.hc_pre_ffn_op",
-        "tensor": "L3.hc_post_attn"
+        "tensor": "L3.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "L3.hc_pre_ffn_op",
         "to": "L3.ffn_norm",
-        "tensor": "L3.hc_pre_ffn"
+        "tensor": "L3.hc_pre_ffn",
+        "kind": "data"
       },
       {
         "from": "L3.ffn_norm",
         "to": "L3.moe_gate",
-        "tensor": "L3.ffn_norm"
+        "tensor": "L3.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.moe_gate",
         "to": "L3.route",
-        "tensor": "L3.moe_logits"
+        "tensor": "L3.moe_logits",
+        "kind": "data"
       },
       {
         "from": "L3.ffn_norm",
         "to": "L3.experts",
-        "tensor": "L3.ffn_norm"
+        "tensor": "L3.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.route",
         "to": "L3.experts",
-        "tensor": "L3.moe_route"
+        "tensor": "L3.moe_route",
+        "kind": "data"
       },
       {
         "from": "L3.ffn_norm",
         "to": "L3.shared_gate",
-        "tensor": "L3.ffn_norm"
+        "tensor": "L3.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.ffn_norm",
         "to": "L3.shared_up",
-        "tensor": "L3.ffn_norm"
+        "tensor": "L3.ffn_norm",
+        "kind": "data"
       },
       {
         "from": "L3.shared_gate",
         "to": "L3.shared_act",
-        "tensor": "L3.shared_gate"
+        "tensor": "L3.shared_gate",
+        "kind": "data"
       },
       {
         "from": "L3.shared_up",
         "to": "L3.shared_act",
-        "tensor": "L3.shared_up"
+        "tensor": "L3.shared_up",
+        "kind": "data"
       },
       {
         "from": "L3.shared_act",
         "to": "L3.shared_down",
-        "tensor": "L3.shared_act"
+        "tensor": "L3.shared_act",
+        "kind": "data"
       },
       {
         "from": "L3.experts",
         "to": "L3.moe_add",
-        "tensor": "L3.moe_routed"
+        "tensor": "L3.moe_routed",
+        "kind": "data"
       },
       {
         "from": "L3.shared_down",
         "to": "L3.moe_add",
-        "tensor": "L3.shared_down"
+        "tensor": "L3.shared_down",
+        "kind": "data"
       },
       {
         "from": "L3.moe_add",
         "to": "L3.hc_post_ffn_op",
-        "tensor": "L3.moe_out"
+        "tensor": "L3.moe_out",
+        "kind": "data"
       },
       {
         "from": "L3.hc_post_attn_op",
         "to": "L3.hc_post_ffn_op",
-        "tensor": "L3.hc_post_attn"
+        "tensor": "L3.hc_post_attn",
+        "kind": "data"
       },
       {
         "from": "final.hc_input",
         "to": "final.hc_collapse",
-        "tensor": "final.hc"
+        "tensor": "final.hc",
+        "kind": "data"
       },
       {
         "from": "final.hc_collapse",
         "to": "final.norm",
-        "tensor": "final.hc_flat"
+        "tensor": "final.hc_flat",
+        "kind": "data"
       },
       {
         "from": "final.norm",
         "to": "final.lm_head",
-        "tensor": "final.norm_out"
+        "tensor": "final.norm_out",
+        "kind": "data"
+      },
+      {
+        "from": "L0.hc_post_ffn_op",
+        "to": "L1.input_node",
+        "tensor": "L0.hc_post_ffn",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L1.hc_post_ffn_op",
+        "to": "L2.input_node",
+        "tensor": "L1.hc_post_ffn",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L2.hc_post_ffn_op",
+        "to": "L3.input_node",
+        "tensor": "L2.hc_post_ffn",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L3.hc_post_ffn_op",
+        "to": "final.hc_input",
+        "tensor": "L3.hc_post_ffn",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L2.compressed_rope_op",
+        "to": "L3.compressed_read",
+        "tensor": "L2.compressed_rope",
+        "kind": "shared_kv",
+        "representative": true
+      },
+      {
+        "from": "L2.index_topk",
+        "to": "L3.index_topk_read",
+        "tensor": "L2.index_topk",
+        "kind": "shared_kv",
+        "representative": true
       }
     ]
   },

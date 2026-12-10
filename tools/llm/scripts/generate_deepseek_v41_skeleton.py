@@ -80,7 +80,7 @@ class Builder:
     def node(self, nid, op, label, inputs, output, section, layer, attrs=None):
         for inp in inputs:
             if inp in self.producers:
-                self.edges.append({"from": self.producers[inp], "to": nid, "tensor": inp})
+                self.edges.append({"from": self.producers[inp], "to": nid, "tensor": inp, "kind": "data"})
         self.nodes.append({
             "id": nid,
             "op": op,
@@ -176,8 +176,9 @@ def main():
                 "head_dim": ENG_RAM_DIM,
                 "max_ngram_size": ENG_RAM_MAX_NGRAM,
             })
+            residual_in = residual
             residual = b.tensor(f"{prefix}.residual_engram", [T, HC, DIM], "activation", "Residual after Engram")
-            b.node(f"{prefix}.engram_add", "engram_add", "Engram gate + add", [residual, engram], residual, "embedding", layer, {
+            b.node(f"{prefix}.engram_add", "engram_add", "Engram gate + add", [residual_in, engram], residual, "embedding", layer, {
                 "copies": HC,
             })
 
@@ -364,6 +365,25 @@ def main():
     logits = b.linear("final.lm_head", "LM head", final_norm, [T, VOCAB],
                       [VOCAB, DIM], "model.head.weight", "output", -1, "final.logits")
     b.tensor("final.logits", [T, VOCAB], "activation", "Logits")
+
+    for source, target, tensor in [
+        ("L0.hc_post_ffn_op", "L1.input_node", "L0.hc_post_ffn"),
+        ("L1.hc_post_ffn_op", "L2.input_node", "L1.hc_post_ffn"),
+        ("L2.hc_post_ffn_op", "L3.input_node", "L2.hc_post_ffn"),
+        ("L3.hc_post_ffn_op", "final.hc_input", "L3.hc_post_ffn"),
+    ]:
+        b.edges.append({
+            "from": source, "to": target, "tensor": tensor,
+            "kind": "residual", "representative": True,
+        })
+    for source, target, tensor in [
+        ("L2.compressed_rope_op", "L3.compressed_read", "L2.compressed_rope"),
+        ("L2.index_topk", "L3.index_topk_read", "L2.index_topk"),
+    ]:
+        b.edges.append({
+            "from": source, "to": target, "tensor": tensor,
+            "kind": "shared_kv", "representative": True,
+        })
 
     skeleton = {
         "schema_version": "0.1.0",

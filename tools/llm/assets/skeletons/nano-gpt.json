@@ -1208,407 +1208,488 @@
       {
         "from": "embed.token_lookup",
         "to": "embed.add",
-        "tensor": "embed.token"
+        "tensor": "embed.token",
+        "kind": "data"
       },
       {
         "from": "embed.position_lookup",
         "to": "embed.add",
-        "tensor": "embed.position"
+        "tensor": "embed.position",
+        "kind": "data"
       },
       {
         "from": "embed.add",
         "to": "L0.attn.ln1",
-        "tensor": "embed.output"
+        "tensor": "embed.output",
+        "kind": "data"
       },
       {
         "from": "L0.attn.ln1",
         "to": "L0.attn.qkv",
-        "tensor": "L0.attn.ln1.out"
+        "tensor": "L0.attn.ln1.out",
+        "kind": "data"
       },
       {
         "from": "L0.attn.qkv",
         "to": "L0.attn.q_slice",
-        "tensor": "L0.attn.qkv.out"
+        "tensor": "L0.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L0.attn.qkv",
         "to": "L0.attn.k_slice",
-        "tensor": "L0.attn.qkv.out"
+        "tensor": "L0.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L0.attn.qkv",
         "to": "L0.attn.v_slice",
-        "tensor": "L0.attn.qkv.out"
+        "tensor": "L0.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L0.attn.q_slice",
         "to": "L0.attn.q_reshape",
-        "tensor": "L0.attn.q"
+        "tensor": "L0.attn.q",
+        "kind": "data"
       },
       {
         "from": "L0.attn.k_slice",
         "to": "L0.attn.k_reshape",
-        "tensor": "L0.attn.k"
+        "tensor": "L0.attn.k",
+        "kind": "data"
       },
       {
         "from": "L0.attn.v_slice",
         "to": "L0.attn.v_reshape",
-        "tensor": "L0.attn.v"
+        "tensor": "L0.attn.v",
+        "kind": "data"
       },
       {
         "from": "L0.attn.q_reshape",
         "to": "L0.attn.qk_dot",
-        "tensor": "L0.attn.q_heads"
+        "tensor": "L0.attn.q_heads",
+        "kind": "data"
       },
       {
         "from": "L0.attn.k_reshape",
         "to": "L0.attn.qk_dot",
-        "tensor": "L0.attn.k_heads"
+        "tensor": "L0.attn.k_heads",
+        "kind": "data"
       },
       {
         "from": "L0.attn.qk_dot",
         "to": "L0.attn.scale",
-        "tensor": "L0.attn.qk_dot"
+        "tensor": "L0.attn.qk_dot",
+        "kind": "data"
       },
       {
         "from": "L0.attn.scale",
         "to": "L0.attn.causal_mask",
-        "tensor": "L0.attn.scaled"
+        "tensor": "L0.attn.scaled",
+        "kind": "data"
       },
       {
         "from": "L0.attn.causal_mask",
         "to": "L0.attn.softmax",
-        "tensor": "L0.attn.masked"
+        "tensor": "L0.attn.masked",
+        "kind": "data"
       },
       {
         "from": "L0.attn.softmax",
         "to": "L0.attn.weighted_values",
-        "tensor": "L0.attn.probs"
+        "tensor": "L0.attn.probs",
+        "kind": "data"
       },
       {
         "from": "L0.attn.v_reshape",
         "to": "L0.attn.weighted_values",
-        "tensor": "L0.attn.v_heads"
+        "tensor": "L0.attn.v_heads",
+        "kind": "data"
       },
       {
         "from": "L0.attn.weighted_values",
         "to": "L0.attn.concat_heads",
-        "tensor": "L0.attn.weighted_values"
+        "tensor": "L0.attn.weighted_values",
+        "kind": "data"
       },
       {
         "from": "L0.attn.concat_heads",
         "to": "L0.attn.proj",
-        "tensor": "L0.attn.concat"
+        "tensor": "L0.attn.concat",
+        "kind": "data"
       },
       {
         "from": "embed.add",
         "to": "L0.attn.residual_add",
-        "tensor": "embed.output"
+        "tensor": "embed.output",
+        "kind": "data"
       },
       {
         "from": "L0.attn.proj",
         "to": "L0.attn.residual_add",
-        "tensor": "L0.attn.proj.out"
+        "tensor": "L0.attn.proj.out",
+        "kind": "data"
       },
       {
         "from": "L0.attn.residual_add",
         "to": "L0.mlp.ln2",
-        "tensor": "L0.attn.residual"
+        "tensor": "L0.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.ln2",
         "to": "L0.mlp.fc",
-        "tensor": "L0.mlp.ln2.out"
+        "tensor": "L0.mlp.ln2.out",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.fc",
         "to": "L0.mlp.gelu_op",
-        "tensor": "L0.mlp.fc.out"
+        "tensor": "L0.mlp.fc.out",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.gelu_op",
         "to": "L0.mlp.proj",
-        "tensor": "L0.mlp.gelu"
+        "tensor": "L0.mlp.gelu",
+        "kind": "data"
       },
       {
         "from": "L0.attn.residual_add",
         "to": "L0.mlp.residual_add",
-        "tensor": "L0.attn.residual"
+        "tensor": "L0.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.proj",
         "to": "L0.mlp.residual_add",
-        "tensor": "L0.mlp.proj.out"
+        "tensor": "L0.mlp.proj.out",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.residual_add",
         "to": "L1.attn.ln1",
-        "tensor": "L0.mlp.residual"
+        "tensor": "L0.mlp.residual",
+        "kind": "data"
       },
       {
         "from": "L1.attn.ln1",
         "to": "L1.attn.qkv",
-        "tensor": "L1.attn.ln1.out"
+        "tensor": "L1.attn.ln1.out",
+        "kind": "data"
       },
       {
         "from": "L1.attn.qkv",
         "to": "L1.attn.q_slice",
-        "tensor": "L1.attn.qkv.out"
+        "tensor": "L1.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L1.attn.qkv",
         "to": "L1.attn.k_slice",
-        "tensor": "L1.attn.qkv.out"
+        "tensor": "L1.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L1.attn.qkv",
         "to": "L1.attn.v_slice",
-        "tensor": "L1.attn.qkv.out"
+        "tensor": "L1.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L1.attn.q_slice",
         "to": "L1.attn.q_reshape",
-        "tensor": "L1.attn.q"
+        "tensor": "L1.attn.q",
+        "kind": "data"
       },
       {
         "from": "L1.attn.k_slice",
         "to": "L1.attn.k_reshape",
-        "tensor": "L1.attn.k"
+        "tensor": "L1.attn.k",
+        "kind": "data"
       },
       {
         "from": "L1.attn.v_slice",
         "to": "L1.attn.v_reshape",
-        "tensor": "L1.attn.v"
+        "tensor": "L1.attn.v",
+        "kind": "data"
       },
       {
         "from": "L1.attn.q_reshape",
         "to": "L1.attn.qk_dot",
-        "tensor": "L1.attn.q_heads"
+        "tensor": "L1.attn.q_heads",
+        "kind": "data"
       },
       {
         "from": "L1.attn.k_reshape",
         "to": "L1.attn.qk_dot",
-        "tensor": "L1.attn.k_heads"
+        "tensor": "L1.attn.k_heads",
+        "kind": "data"
       },
       {
         "from": "L1.attn.qk_dot",
         "to": "L1.attn.scale",
-        "tensor": "L1.attn.qk_dot"
+        "tensor": "L1.attn.qk_dot",
+        "kind": "data"
       },
       {
         "from": "L1.attn.scale",
         "to": "L1.attn.causal_mask",
-        "tensor": "L1.attn.scaled"
+        "tensor": "L1.attn.scaled",
+        "kind": "data"
       },
       {
         "from": "L1.attn.causal_mask",
         "to": "L1.attn.softmax",
-        "tensor": "L1.attn.masked"
+        "tensor": "L1.attn.masked",
+        "kind": "data"
       },
       {
         "from": "L1.attn.softmax",
         "to": "L1.attn.weighted_values",
-        "tensor": "L1.attn.probs"
+        "tensor": "L1.attn.probs",
+        "kind": "data"
       },
       {
         "from": "L1.attn.v_reshape",
         "to": "L1.attn.weighted_values",
-        "tensor": "L1.attn.v_heads"
+        "tensor": "L1.attn.v_heads",
+        "kind": "data"
       },
       {
         "from": "L1.attn.weighted_values",
         "to": "L1.attn.concat_heads",
-        "tensor": "L1.attn.weighted_values"
+        "tensor": "L1.attn.weighted_values",
+        "kind": "data"
       },
       {
         "from": "L1.attn.concat_heads",
         "to": "L1.attn.proj",
-        "tensor": "L1.attn.concat"
+        "tensor": "L1.attn.concat",
+        "kind": "data"
       },
       {
         "from": "L0.mlp.residual_add",
         "to": "L1.attn.residual_add",
-        "tensor": "L0.mlp.residual"
+        "tensor": "L0.mlp.residual",
+        "kind": "data"
       },
       {
         "from": "L1.attn.proj",
         "to": "L1.attn.residual_add",
-        "tensor": "L1.attn.proj.out"
+        "tensor": "L1.attn.proj.out",
+        "kind": "data"
       },
       {
         "from": "L1.attn.residual_add",
         "to": "L1.mlp.ln2",
-        "tensor": "L1.attn.residual"
+        "tensor": "L1.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.ln2",
         "to": "L1.mlp.fc",
-        "tensor": "L1.mlp.ln2.out"
+        "tensor": "L1.mlp.ln2.out",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.fc",
         "to": "L1.mlp.gelu_op",
-        "tensor": "L1.mlp.fc.out"
+        "tensor": "L1.mlp.fc.out",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.gelu_op",
         "to": "L1.mlp.proj",
-        "tensor": "L1.mlp.gelu"
+        "tensor": "L1.mlp.gelu",
+        "kind": "data"
       },
       {
         "from": "L1.attn.residual_add",
         "to": "L1.mlp.residual_add",
-        "tensor": "L1.attn.residual"
+        "tensor": "L1.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.proj",
         "to": "L1.mlp.residual_add",
-        "tensor": "L1.mlp.proj.out"
+        "tensor": "L1.mlp.proj.out",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.residual_add",
         "to": "L2.attn.ln1",
-        "tensor": "L1.mlp.residual"
+        "tensor": "L1.mlp.residual",
+        "kind": "data"
       },
       {
         "from": "L2.attn.ln1",
         "to": "L2.attn.qkv",
-        "tensor": "L2.attn.ln1.out"
+        "tensor": "L2.attn.ln1.out",
+        "kind": "data"
       },
       {
         "from": "L2.attn.qkv",
         "to": "L2.attn.q_slice",
-        "tensor": "L2.attn.qkv.out"
+        "tensor": "L2.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L2.attn.qkv",
         "to": "L2.attn.k_slice",
-        "tensor": "L2.attn.qkv.out"
+        "tensor": "L2.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L2.attn.qkv",
         "to": "L2.attn.v_slice",
-        "tensor": "L2.attn.qkv.out"
+        "tensor": "L2.attn.qkv.out",
+        "kind": "data"
       },
       {
         "from": "L2.attn.q_slice",
         "to": "L2.attn.q_reshape",
-        "tensor": "L2.attn.q"
+        "tensor": "L2.attn.q",
+        "kind": "data"
       },
       {
         "from": "L2.attn.k_slice",
         "to": "L2.attn.k_reshape",
-        "tensor": "L2.attn.k"
+        "tensor": "L2.attn.k",
+        "kind": "data"
       },
       {
         "from": "L2.attn.v_slice",
         "to": "L2.attn.v_reshape",
-        "tensor": "L2.attn.v"
+        "tensor": "L2.attn.v",
+        "kind": "data"
       },
       {
         "from": "L2.attn.q_reshape",
         "to": "L2.attn.qk_dot",
-        "tensor": "L2.attn.q_heads"
+        "tensor": "L2.attn.q_heads",
+        "kind": "data"
       },
       {
         "from": "L2.attn.k_reshape",
         "to": "L2.attn.qk_dot",
-        "tensor": "L2.attn.k_heads"
+        "tensor": "L2.attn.k_heads",
+        "kind": "data"
       },
       {
         "from": "L2.attn.qk_dot",
         "to": "L2.attn.scale",
-        "tensor": "L2.attn.qk_dot"
+        "tensor": "L2.attn.qk_dot",
+        "kind": "data"
       },
       {
         "from": "L2.attn.scale",
         "to": "L2.attn.causal_mask",
-        "tensor": "L2.attn.scaled"
+        "tensor": "L2.attn.scaled",
+        "kind": "data"
       },
       {
         "from": "L2.attn.causal_mask",
         "to": "L2.attn.softmax",
-        "tensor": "L2.attn.masked"
+        "tensor": "L2.attn.masked",
+        "kind": "data"
       },
       {
         "from": "L2.attn.softmax",
         "to": "L2.attn.weighted_values",
-        "tensor": "L2.attn.probs"
+        "tensor": "L2.attn.probs",
+        "kind": "data"
       },
       {
         "from": "L2.attn.v_reshape",
         "to": "L2.attn.weighted_values",
-        "tensor": "L2.attn.v_heads"
+        "tensor": "L2.attn.v_heads",
+        "kind": "data"
       },
       {
         "from": "L2.attn.weighted_values",
         "to": "L2.attn.concat_heads",
-        "tensor": "L2.attn.weighted_values"
+        "tensor": "L2.attn.weighted_values",
+        "kind": "data"
       },
       {
         "from": "L2.attn.concat_heads",
         "to": "L2.attn.proj",
-        "tensor": "L2.attn.concat"
+        "tensor": "L2.attn.concat",
+        "kind": "data"
       },
       {
         "from": "L1.mlp.residual_add",
         "to": "L2.attn.residual_add",
-        "tensor": "L1.mlp.residual"
+        "tensor": "L1.mlp.residual",
+        "kind": "data"
       },
       {
         "from": "L2.attn.proj",
         "to": "L2.attn.residual_add",
-        "tensor": "L2.attn.proj.out"
+        "tensor": "L2.attn.proj.out",
+        "kind": "data"
       },
       {
         "from": "L2.attn.residual_add",
         "to": "L2.mlp.ln2",
-        "tensor": "L2.attn.residual"
+        "tensor": "L2.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L2.mlp.ln2",
         "to": "L2.mlp.fc",
-        "tensor": "L2.mlp.ln2.out"
+        "tensor": "L2.mlp.ln2.out",
+        "kind": "data"
       },
       {
         "from": "L2.mlp.fc",
         "to": "L2.mlp.gelu_op",
-        "tensor": "L2.mlp.fc.out"
+        "tensor": "L2.mlp.fc.out",
+        "kind": "data"
       },
       {
         "from": "L2.mlp.gelu_op",
         "to": "L2.mlp.proj",
-        "tensor": "L2.mlp.gelu"
+        "tensor": "L2.mlp.gelu",
+        "kind": "data"
       },
       {
         "from": "L2.attn.residual_add",
         "to": "L2.mlp.residual_add",
-        "tensor": "L2.attn.residual"
+        "tensor": "L2.attn.residual",
+        "kind": "data"
       },
       {
         "from": "L2.mlp.proj",
         "to": "L2.mlp.residual_add",
-        "tensor": "L2.mlp.proj.out"
+        "tensor": "L2.mlp.proj.out",
+        "kind": "data"
       },
       {
         "from": "L2.mlp.residual_add",
         "to": "final.ln",
-        "tensor": "L2.mlp.residual"
+        "tensor": "L2.mlp.residual",
+        "kind": "data"
       },
       {
         "from": "final.ln",
         "to": "final.lm_head",
-        "tensor": "final.ln.out"
+        "tensor": "final.ln.out",
+        "kind": "data"
       },
       {
         "from": "final.lm_head",
         "to": "final.softmax",
-        "tensor": "final.logits"
+        "tensor": "final.logits",
+        "kind": "data"
       },
       {
         "from": "final.softmax",
         "to": "final.argmax",
-        "tensor": "final.probs"
+        "tensor": "final.probs",
+        "kind": "data"
       }
     ]
   },

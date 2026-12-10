@@ -2941,6 +2941,55 @@
         "from": "final.lm_head",
         "to": "final.softcap",
         "tensor": "final.logits"
+      },
+      {
+        "from": "L0.ffn_residual_add",
+        "to": "L1.input_node",
+        "tensor": "L0.ffn_residual",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L1.ffn_residual_add",
+        "to": "L2.input_node",
+        "tensor": "L1.ffn_residual",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L2.ffn_residual_add",
+        "to": "L3.input_node",
+        "tensor": "L2.ffn_residual",
+        "kind": "residual",
+        "representative": true
+      },
+      {
+        "from": "L0.k_reshape",
+        "to": "L2.k_read",
+        "tensor": "L0.k_heads",
+        "kind": "shared_kv",
+        "representative": true
+      },
+      {
+        "from": "L0.v_reshape",
+        "to": "L2.v_read",
+        "tensor": "L0.v_heads",
+        "kind": "shared_kv",
+        "representative": true
+      },
+      {
+        "from": "L1.k_reshape",
+        "to": "L3.k_read",
+        "tensor": "L1.k_heads",
+        "kind": "shared_kv",
+        "representative": true
+      },
+      {
+        "from": "L1.v_reshape",
+        "to": "L3.v_read",
+        "tensor": "L1.v_heads",
+        "kind": "shared_kv",
+        "representative": true
       }
     ]
   },
