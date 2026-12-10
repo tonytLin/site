@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>LLM Visualizer</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="dark">
+		<meta name="theme-color" content="#312b2f">
+		<meta name="description" content="An interactive 3D data-flow skeleton visualizer for open language models.">
+		<meta property="og:title" content="LLM Visualizer">
+		<meta property="og:description" content="An interactive 3D data-flow visualization of open LLM architectures.">
+		<meta property="og:type" content="website">
+		<link rel="icon" href="/assets/favicon.ico" sizes="48x48">
+		<link rel="icon" type="image/png" sizes="512x512" href="/assets/favicon.png">
+		<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+		<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+		<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+		<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+		<link rel="stylesheet" type="text/css" href="/assets/css/fonts.css">
+		<link rel="stylesheet" type="text/css" href="/assets/css/theme.css">
+		<link rel="stylesheet" type="text/css" href="/tools/llm/assets/llm.css">
+		<link rel="stylesheet" type="text/css" href="/tools/llm/assets/layer_map.css">
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+					"three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+				}
+			}
+		</script>
+	</head>
+	<body class="llm-page">
+		<div id="page_container">
+			<div id="page">
+				<div id="header_container">
+					<header>
+						<nav id="main_nav" aria-label="Main">
+							<a href="/tools/">Tools</a>
+							<button class="llm-theme-toggle" id="llm-theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode" aria-pressed="true">
+								<span class="llm-theme-toggle-icon" aria-hidden="true">☀</span>
+								<span class="llm-theme-toggle-label">Light</span>
+							</button>
+							<a class="nav_github" href="https://github.com/tonytLin/tonytLin.github.io" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository">
+								<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+									<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+								</svg>
+							</a>
+						</nav>
+					</header>
+				</div>
+				<div id="body_container">
+					<main id="main">
+						<h1 class="sr-only">LLM Visualizer</h1>
+						<div id="llm-stage">
+							<aside class="llm-panel" id="llm-panel" aria-label="Model and data-flow controls">
+								<div class="llm-panel-header">
+									<div class="llm-panel-heading">
+										<span class="llm-panel-kicker">Static Architecture Graph</span>
+										<h2 class="llm-panel-title">LLM Visualizer</h2>
+									</div>
+									<button class="llm-panel-toggle" id="llm-panel-toggle" type="button" aria-expanded="true" aria-controls="llm-panel-body" aria-label="Minimize control panel" title="Minimize control panel">
+										<span class="llm-panel-toggle-icon" aria-hidden="true">‹</span>
+									</button>
+								</div>
+								<div class="llm-panel-rail" aria-hidden="true">Controls</div>
+								<div class="llm-panel-body" id="llm-panel-body">
+
+									<!-- Presets -->
+									<section class="llm-panel-section" aria-label="Built-in models">
+										<span class="llm-panel-label">Built-in skeletons</span>
+										<div class="llm-panel-actions llm-sample-actions">
+											<button class="llm-panel-button llm-panel-button--secondary is-selected" id="llm-load-nano" type="button">nano-gpt</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-gemma" type="button">Gemma 4</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-deepseek" type="button">DeepSeek V4.1</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-mamba" type="button">Mamba-2</button>
+										</div>
+									</section>
+
+									<!-- Hugging Face URL generator -->
+									<section class="llm-panel-section" aria-label="Generate from Hugging Face URL">
+										<label class="llm-panel-label" for="llm-hf-url">Hugging Face model URL</label>
+										<div class="llm-hf-row">
+											<input
+												class="llm-hf-input"
+												id="llm-hf-url"
+												type="text"
+												spellcheck="false"
+												autocomplete="off"
+												placeholder="https://huggingface.co/org/model or org/model"
+											>
+											<button class="llm-panel-button llm-hf-go" id="llm-hf-generate" type="button">Generate</button>
+										</div>
+										<div class="llm-hf-examples" aria-label="Example Hugging Face models">
+											<span class="llm-hf-examples-label">Try:</span>
+											<button class="llm-chip-btn" type="button" data-hf-example="Qwen/Qwen3-8B">Qwen3-8B</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="mistralai/Mistral-7B-v0.3">Mistral-7B</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="state-spaces/mamba2-2.7b">Mamba2-2.7B</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="openai/whisper-small">Whisper</button>
+										</div>
+
+										<!-- Live trace of what is being read & done -->
+										<div class="llm-trace-box" id="llm-trace-box">
+											<div class="llm-trace-head">
+												<span class="llm-trace-title">Pipeline &amp; files read</span>
+												<button class="llm-link-btn" id="llm-open-trace-modal" type="button">Details</button>
+											</div>
+											<ol class="llm-trace-list" id="llm-trace-list">
+												<li class="llm-trace-item is-idle">
+													Enter a Hugging Face URL to run <code>generate_from_hf.py</code> in-browser (Pyodide). Only metadata (<code>config.json</code>) is read — never weights.
+												</li>
+											</ol>
+										</div>
+									</section>
+
+									<!-- Skeleton JSON file actions -->
+									<section class="llm-panel-section" aria-label="Skeleton JSON file actions">
+										<span class="llm-panel-label">Skeleton JSON</span>
+										<div class="llm-panel-actions llm-json-actions">
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-view-json" type="button">View / Paste</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-download-json" type="button">Download</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-open-skeleton" type="button">Open file…</button>
+										</div>
+										<input type="file" id="llm-skeleton-file" accept=".json,application/json" hidden>
+									</section>
+
+									<!-- Cached HF skeletons -->
+									<section class="llm-panel-section" id="llm-cache-section" hidden aria-label="Cached models">
+										<div class="llm-section-head">
+											<span class="llm-panel-label">Cached models</span>
+											<button class="llm-link-btn" id="llm-cache-clear" type="button">Clear</button>
+										</div>
+										<ul class="llm-cache-list" id="llm-cache-list"></ul>
+									</section>
+
+									<!-- Data-flow playback (moved here near Flow speed) -->
+									<section class="llm-panel-section llm-flow-section" aria-label="Data flow playback">
+										<span class="llm-panel-label">Data-flow playback</span>
+										<div class="llm-flow-controls">
+											<button class="llm-panel-button llm-flow-play-btn" id="llm-flow-toggle" type="button">▶ Play flow</button>
+											<button class="llm-panel-button llm-panel-button--secondary llm-flow-reset-btn" id="llm-flow-reset" type="button" title="Reset flow highlight">Reset</button>
+										</div>
+										<div class="llm-flow-speed-control">
+											<div class="llm-flow-speed-row">
+												<label class="llm-panel-sublabel" for="llm-flow-speed">Flow speed</label>
+												<span class="llm-flow-speed-val" id="llm-flow-speed-val">6×</span>
+											</div>
+											<input class="llm-flow-speed" id="llm-flow-speed" type="range" min="1" max="10" step="1" value="6">
+										</div>
+									</section>
+
+									<!-- Verification status badge -->
+									<section class="llm-panel-section" aria-label="Architecture verification">
+										<button class="llm-verify-badge" id="llm-verify-badge" type="button" aria-haspopup="dialog">
+											<span class="llm-verify-dot" aria-hidden="true"></span>
+											<span class="llm-verify-text" id="llm-verify-text">Verifying architecture…</span>
+											<span class="llm-verify-action">Inspect ›</span>
+										</button>
+									</section>
+
+									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">Loading nano-gpt skeleton…</p>
+								</div>
+							</aside>
+
+							<div id="llm-viewport" class="llm-viewport" aria-label="Interactive 3D visualization of the transformer architecture">
+								<div class="llm-loading" id="llm-loading">Loading visualization…</div>
+								<div class="llm-head-stack">
+									<div class="llm-model-card" id="llm-model-card">
+										<div class="llm-model-title">Loading…</div>
+										<div class="llm-model-stats"></div>
+									</div>
+									<div class="llm-layer-map" id="llm-layer-map" hidden aria-label="Layer forward order"></div>
+								</div>
+
+								<div class="llm-viewport-controls">
+									<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
+									<button class="llm-reset" id="llm-head-toggle" type="button" hidden>Expand all heads</button>
+									<button class="llm-reset" id="llm-3d-toggle" type="button">3D branches</button>
+								</div>
+
+								<!-- Compact hover tooltip (with KaTeX formula) -->
+								<div class="llm-tooltip" id="llm-tooltip" role="status" aria-live="polite"></div>
+
+								<!-- Click-to-pin detailed Block Inspector card -->
+								<aside class="llm-inspector" id="llm-inspector" hidden aria-label="Block inspector">
+									<div class="llm-inspector-header">
+										<div>
+											<div class="llm-inspector-kicker" id="llm-inspector-subtitle">Operation</div>
+											<h3 class="llm-inspector-title" id="llm-inspector-title">Block</h3>
+										</div>
+										<button class="llm-inspector-close" id="llm-inspector-close" type="button" aria-label="Close inspector" title="Close inspector">×</button>
+									</div>
+									<div class="llm-inspector-body">
+										<div class="llm-inspector-formula" id="llm-inspector-formula"></div>
+										<ul class="llm-inspector-symbols" id="llm-inspector-symbols"></ul>
+										<p class="llm-inspector-intuition" id="llm-inspector-intuition"></p>
+										<div class="llm-inspector-section" id="llm-inspector-shapes-wrap">
+											<span class="llm-inspector-label">Tensor Shapes</span>
+											<div class="llm-inspector-shapes" id="llm-inspector-shapes"></div>
+										</div>
+										<div class="llm-inspector-section" id="llm-inspector-links-wrap">
+											<span class="llm-inspector-label">Data Flow Connections</span>
+											<div class="llm-inspector-links" id="llm-inspector-links"></div>
+										</div>
+									</div>
+								</aside>
+
+								<div class="llm-flow-status" id="llm-flow-status" hidden></div>
+
+								<div class="llm-credit">
+									Inspired by <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">Brendan Bycroft’s LLM Visualization</a>
+								</div>
+
+								<div class="llm-legend llm-skeleton-legend" aria-label="Skeleton section legend">
+									<span data-legend-section="vision" hidden><i class="llm-dot llm-dot--vision"></i>Vision</span>
+									<span data-legend-section="audio" hidden><i class="llm-dot llm-dot--audio"></i>Audio</span>
+									<span><i class="llm-dot llm-dot--embedding"></i>Embedding</span>
+									<span data-legend-section="encoder" hidden><i class="llm-dot llm-dot--encoder"></i>Encoder</span>
+									<span data-legend-section="ssm" hidden><i class="llm-dot llm-dot--ssm"></i>SSM</span>
+									<span><i class="llm-dot llm-dot--attention"></i>Attention</span>
+									<span><i class="llm-dot llm-dot--mlp"></i>MLP</span>
+									<span><i class="llm-dot llm-dot--output"></i>Output</span>
+									<span><i class="llm-dot llm-dot--weight"></i>Fixed weights</span>
+									<span><i class="llm-dot llm-dot--residual"></i>Residual</span>
+									<span><i class="llm-dot llm-dot--shared-kv"></i>Shared KV</span>
+								</div>
+
+								<div class="llm-hint">
+									<span class="llm-hint-desktop">Click block to inspect · Drag to pan · Middle-drag to rotate · Scroll to zoom</span>
+									<span class="llm-hint-mobile">Tap block to inspect · Drag to pan · Pinch to zoom</span>
+								</div>
+
+								<noscript>
+									<p class="llm-loading is-error">This visualization needs JavaScript.</p>
+								</noscript>
+							</div>
+						</div>
+					</main>
+				</div>
+			</div>
+		</div>
+
+		<!-- Modal: View / Paste JSON & HF Pipeline Trace -->
+		<div class="llm-modal-backdrop" id="llm-json-modal" hidden role="dialog" aria-modal="true" aria-labelledby="llm-json-modal-title">
+			<div class="llm-modal">
+				<div class="llm-modal-header">
+					<div>
+						<span class="llm-panel-kicker">Skeleton Inspector</span>
+						<h2 class="llm-modal-title" id="llm-json-modal-title">Skeleton JSON &amp; Pipeline</h2>
+					</div>
+					<button class="llm-inspector-close" id="llm-json-modal-close" type="button" aria-label="Close modal">×</button>
+				</div>
+				<div class="llm-modal-tabs" role="tablist">
+					<button class="llm-modal-tab is-active" id="llm-tab-json" type="button" role="tab" aria-selected="true">Skeleton JSON</button>
+					<button class="llm-modal-tab" id="llm-tab-trace" type="button" role="tab" aria-selected="false">HF Generation Log</button>
+				</div>
+				<div class="llm-modal-pane" id="llm-pane-json">
+					<p class="llm-modal-hint">Inspect the current skeleton JSON, download it, or paste your own skeleton JSON (or URL to a <code>.json</code> file) and click <strong>Render JSON</strong>.</p>
+					<textarea class="llm-panel-textarea llm-modal-textarea" id="llm-skeleton-input" spellcheck="false" placeholder="Paste a static data-flow skeleton JSON or a URL to a .json skeleton…"></textarea>
+					<div class="llm-modal-footer">
+						<div class="llm-modal-footer-left">
+							<button class="llm-panel-button llm-panel-button--secondary" id="llm-copy-json" type="button">Copy JSON</button>
+							<button class="llm-panel-button llm-panel-button--secondary" id="llm-modal-download-json" type="button">Download .json</button>
+							<button class="llm-panel-button llm-panel-button--secondary" id="llm-modal-open-file" type="button">Open file…</button>
+						</div>
+						<button class="llm-panel-button" id="llm-render-skeleton" type="button">Render JSON</button>
+					</div>
+				</div>
+				<div class="llm-modal-pane" id="llm-pane-trace" hidden>
+					<p class="llm-modal-hint">Exact steps performed and Hugging Face metadata read by <code>tools/llm/scripts/generate_from_hf.py</code> (running in-browser via Pyodide).</p>
+					<div class="llm-trace-detail-list" id="llm-trace-detail-list"></div>
+				</div>
+			</div>
+		</div>
+
+		<!-- Modal: Architecture & Data-Flow Verification Report -->
+		<div class="llm-modal-backdrop" id="llm-verify-modal" hidden role="dialog" aria-modal="true" aria-labelledby="llm-verify-modal-title">
+			<div class="llm-modal llm-modal--narrow">
+				<div class="llm-modal-header">
+					<div>
+						<span class="llm-panel-kicker">Architecture &amp; Data-Flow Audit</span>
+						<h2 class="llm-modal-title" id="llm-verify-modal-title">Verification Report</h2>
+					</div>
+					<button class="llm-inspector-close" id="llm-verify-modal-close" type="button" aria-label="Close modal">×</button>
+				</div>
+				<div class="llm-modal-pane">
+					<div class="llm-verify-summary" id="llm-verify-summary"></div>
+					<div class="llm-verify-checks" id="llm-verify-checks"></div>
+				</div>
+			</div>
+		</div>
+
+		<script>
+			window.setTimeout(function () {
+				var el = document.getElementById('llm-loading');
+				if (el && !el.classList.contains('is-hidden')) {
+					el.textContent = 'Could not load the visualization.';
+					el.classList.add('is-error');
+				}
+			}, 15000);
+		</script>
+		<script type="module" src="/tools/llm/assets/llm.js"></script>
+	</body>
+</html>

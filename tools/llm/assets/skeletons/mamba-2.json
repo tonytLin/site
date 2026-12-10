@@ -1,0 +1,953 @@
+{
+  "schema_version": "0.1.0",
+  "format": "llm-dataflow-skeleton",
+  "mode": "structure",
+  "model": {
+    "id": "mamba-2",
+    "name": "Mamba-2 SSM",
+    "architecture": "mamba2",
+    "config": {
+      "model_type": "mamba2",
+      "hidden_size": 2048,
+      "num_hidden_layers": 24,
+      "state_size": 128,
+      "expand": 2,
+      "num_heads": 64,
+      "head_dim": 64,
+      "n_groups": 1,
+      "conv_kernel": 4,
+      "chunk_size": 256,
+      "vocab_size": 50288
+    },
+    "layer_mode": "representative",
+    "layer_labels": {
+      "0": "Mamba-2 SSM"
+    },
+    "layer_schedule": [
+      {
+        "layer": 0,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 1,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 2,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 3,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 4,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 5,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 6,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 7,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 8,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 9,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 10,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 11,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 12,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 13,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 14,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 15,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 16,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 17,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 18,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 19,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 20,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 21,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 22,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      },
+      {
+        "layer": 23,
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      }
+    ],
+    "layer_details": {
+      "0": {
+        "attention": "ssm",
+        "kv": "none",
+        "engram": false
+      }
+    },
+    "layer_map_title": "24-layer forward order",
+    "layer_map_subtitle": "Pure State Space Duality (SSD) \u00b7 O(T) linear recurrence \u00b7 no attention or KV cache",
+    "card_lines": [
+      "24 SSM layers \u00b7 hidden 2,048 \u00b7 expand 2\u00d7 (4,096)",
+      "64 SSD heads \u00d7 64 dim \u00b7 state size N = 128",
+      "Causal Conv1D (k=4) \u2192 SSD scan \u2192 Gated RMSNorm",
+      "O(T) sequence scaling \u00b7 constant-size recurrent state"
+    ],
+    "precision": "float32",
+    "batch_size": 1,
+    "sequence_length": 8,
+    "source": {
+      "architecture": "mamba2",
+      "note": "Static representative Mamba-2 State Space Duality (SSD) skeleton; 24 identical SSM layers."
+    }
+  },
+  "input": {
+    "prompt": "",
+    "tokens": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "positions": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "batch_size": 1,
+    "sequence_length": 8
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "embed.lookup",
+        "op": "embedding_lookup",
+        "label": "Token embedding",
+        "section": "embedding",
+        "layer": -1,
+        "inputs": [
+          "input.tokens"
+        ],
+        "output": "embed.output",
+        "attrs": {
+          "weight": "param.backbone.embeddings.weight",
+          "vocab_size": 50288,
+          "embedding_dim": 2048
+        }
+      },
+      {
+        "id": "L0.norm",
+        "op": "rmsnorm",
+        "label": "Pre-SSM RMSNorm",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "embed.output"
+        ],
+        "output": "L0.norm_out",
+        "attrs": {
+          "weight": "param.backbone.layers.0.norm.weight",
+          "epsilon": 1e-05,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.in_proj",
+        "op": "linear",
+        "label": "SSM in projection",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.norm_out"
+        ],
+        "output": "L0.zxbcdt",
+        "attrs": {
+          "weight": "param.backbone.layers.0.mixer.in_proj.weight",
+          "input_features": 2048,
+          "output_features": 8512,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.z_slice",
+        "op": "slice",
+        "label": "Z gate slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.zxbcdt"
+        ],
+        "output": "L0.z",
+        "attrs": {
+          "start": 0,
+          "stop": 4096
+        }
+      },
+      {
+        "id": "L0.xbc_slice",
+        "op": "slice",
+        "label": "X/B/C slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.zxbcdt"
+        ],
+        "output": "L0.xbc",
+        "attrs": {
+          "start": 4096,
+          "stop": 8448
+        }
+      },
+      {
+        "id": "L0.dt_slice",
+        "op": "slice",
+        "label": "\u0394t slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.zxbcdt"
+        ],
+        "output": "L0.dt",
+        "attrs": {
+          "start": 8448,
+          "stop": 8512
+        }
+      },
+      {
+        "id": "L0.conv1d",
+        "op": "conv1d",
+        "label": "Causal Conv1D",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.xbc"
+        ],
+        "output": "L0.xbc_conv",
+        "attrs": {
+          "weight": "param.backbone.layers.0.mixer.conv1d.weight",
+          "kernel_size": 4,
+          "groups": 4352,
+          "stride": 1,
+          "padding": 3,
+          "causal": true
+        }
+      },
+      {
+        "id": "L0.conv_silu",
+        "op": "silu",
+        "label": "SiLU",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.xbc_conv"
+        ],
+        "output": "L0.xbc_silu",
+        "attrs": {}
+      },
+      {
+        "id": "L0.x_slice",
+        "op": "slice",
+        "label": "X slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.xbc_silu"
+        ],
+        "output": "L0.x",
+        "attrs": {
+          "start": 0,
+          "stop": 4096
+        }
+      },
+      {
+        "id": "L0.b_slice",
+        "op": "slice",
+        "label": "B slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.xbc_silu"
+        ],
+        "output": "L0.b",
+        "attrs": {
+          "start": 4096,
+          "stop": 4224
+        }
+      },
+      {
+        "id": "L0.c_slice",
+        "op": "slice",
+        "label": "C slice",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.xbc_silu"
+        ],
+        "output": "L0.c",
+        "attrs": {
+          "start": 4224,
+          "stop": 4352
+        }
+      },
+      {
+        "id": "L0.ssm_scan",
+        "op": "ssm_scan",
+        "label": "SSD selective scan",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.x",
+          "L0.b",
+          "L0.c",
+          "L0.dt"
+        ],
+        "output": "L0.ssm_y",
+        "attrs": {
+          "weight": "param.backbone.layers.0.mixer.A_log",
+          "n_heads": 64,
+          "head_dim": 64,
+          "d_state": 128,
+          "n_groups": 1,
+          "chunk_size": 256
+        }
+      },
+      {
+        "id": "L0.z_silu_op",
+        "op": "silu",
+        "label": "Gate SiLU",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.z"
+        ],
+        "output": "L0.z_silu",
+        "attrs": {}
+      },
+      {
+        "id": "L0.gate_mul",
+        "op": "multiply",
+        "label": "Gated Y \u00d7 Z",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.ssm_y",
+          "L0.z_silu"
+        ],
+        "output": "L0.gated",
+        "attrs": {}
+      },
+      {
+        "id": "L0.gated_norm",
+        "op": "rmsnorm",
+        "label": "Gated RMSNorm",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.gated"
+        ],
+        "output": "L0.gated_norm_out",
+        "attrs": {
+          "weight": "param.backbone.layers.0.mixer.norm.weight",
+          "epsilon": 1e-05,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "L0.out_proj",
+        "op": "linear",
+        "label": "SSM out projection",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "L0.gated_norm_out"
+        ],
+        "output": "L0.out",
+        "attrs": {
+          "weight": "param.backbone.layers.0.mixer.out_proj.weight",
+          "input_features": 4096,
+          "output_features": 2048,
+          "operation": "X @ W\u1d40"
+        }
+      },
+      {
+        "id": "L0.residual_add",
+        "op": "residual_add",
+        "label": "SSM residual",
+        "section": "ssm",
+        "layer": 0,
+        "inputs": [
+          "embed.output",
+          "L0.out"
+        ],
+        "output": "L0.residual",
+        "attrs": {}
+      },
+      {
+        "id": "final.norm",
+        "op": "rmsnorm",
+        "label": "Final RMSNorm",
+        "section": "output",
+        "layer": -1,
+        "inputs": [
+          "L0.residual"
+        ],
+        "output": "final.norm_out",
+        "attrs": {
+          "weight": "param.backbone.norm_f.weight",
+          "epsilon": 1e-05,
+          "operation": "x / rms(x) * weight"
+        }
+      },
+      {
+        "id": "final.lm_head",
+        "op": "linear",
+        "label": "LM head",
+        "section": "output",
+        "layer": -1,
+        "inputs": [
+          "final.norm_out"
+        ],
+        "output": "final.logits",
+        "attrs": {
+          "weight": "param.lm_head.weight",
+          "input_features": 2048,
+          "output_features": 50288,
+          "operation": "X @ W\u1d40"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "embed.lookup",
+        "to": "L0.norm",
+        "tensor": "embed.output",
+        "kind": "data"
+      },
+      {
+        "from": "L0.norm",
+        "to": "L0.in_proj",
+        "tensor": "L0.norm_out",
+        "kind": "data"
+      },
+      {
+        "from": "L0.in_proj",
+        "to": "L0.z_slice",
+        "tensor": "L0.zxbcdt",
+        "kind": "data"
+      },
+      {
+        "from": "L0.in_proj",
+        "to": "L0.xbc_slice",
+        "tensor": "L0.zxbcdt",
+        "kind": "data"
+      },
+      {
+        "from": "L0.in_proj",
+        "to": "L0.dt_slice",
+        "tensor": "L0.zxbcdt",
+        "kind": "data"
+      },
+      {
+        "from": "L0.xbc_slice",
+        "to": "L0.conv1d",
+        "tensor": "L0.xbc",
+        "kind": "data"
+      },
+      {
+        "from": "L0.conv1d",
+        "to": "L0.conv_silu",
+        "tensor": "L0.xbc_conv",
+        "kind": "data"
+      },
+      {
+        "from": "L0.conv_silu",
+        "to": "L0.x_slice",
+        "tensor": "L0.xbc_silu",
+        "kind": "data"
+      },
+      {
+        "from": "L0.conv_silu",
+        "to": "L0.b_slice",
+        "tensor": "L0.xbc_silu",
+        "kind": "data"
+      },
+      {
+        "from": "L0.conv_silu",
+        "to": "L0.c_slice",
+        "tensor": "L0.xbc_silu",
+        "kind": "data"
+      },
+      {
+        "from": "L0.x_slice",
+        "to": "L0.ssm_scan",
+        "tensor": "L0.x",
+        "kind": "data"
+      },
+      {
+        "from": "L0.b_slice",
+        "to": "L0.ssm_scan",
+        "tensor": "L0.b",
+        "kind": "data"
+      },
+      {
+        "from": "L0.c_slice",
+        "to": "L0.ssm_scan",
+        "tensor": "L0.c",
+        "kind": "data"
+      },
+      {
+        "from": "L0.dt_slice",
+        "to": "L0.ssm_scan",
+        "tensor": "L0.dt",
+        "kind": "data"
+      },
+      {
+        "from": "L0.z_slice",
+        "to": "L0.z_silu_op",
+        "tensor": "L0.z",
+        "kind": "data"
+      },
+      {
+        "from": "L0.ssm_scan",
+        "to": "L0.gate_mul",
+        "tensor": "L0.ssm_y",
+        "kind": "data"
+      },
+      {
+        "from": "L0.z_silu_op",
+        "to": "L0.gate_mul",
+        "tensor": "L0.z_silu",
+        "kind": "data"
+      },
+      {
+        "from": "L0.gate_mul",
+        "to": "L0.gated_norm",
+        "tensor": "L0.gated",
+        "kind": "data"
+      },
+      {
+        "from": "L0.gated_norm",
+        "to": "L0.out_proj",
+        "tensor": "L0.gated_norm_out",
+        "kind": "data"
+      },
+      {
+        "from": "embed.lookup",
+        "to": "L0.residual_add",
+        "tensor": "embed.output",
+        "kind": "data"
+      },
+      {
+        "from": "L0.out_proj",
+        "to": "L0.residual_add",
+        "tensor": "L0.out",
+        "kind": "data"
+      },
+      {
+        "from": "L0.residual_add",
+        "to": "final.norm",
+        "tensor": "L0.residual",
+        "kind": "data"
+      },
+      {
+        "from": "final.norm",
+        "to": "final.lm_head",
+        "tensor": "final.norm_out",
+        "kind": "data"
+      }
+    ]
+  },
+  "tensors": {
+    "param.backbone.embeddings.weight": {
+      "id": "param.backbone.embeddings.weight",
+      "label": "backbone.embeddings.weight",
+      "shape": [
+        50288,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "input.tokens": {
+      "id": "input.tokens",
+      "label": "Token ids",
+      "shape": [
+        8
+      ],
+      "dtype": "float32",
+      "role": "input"
+    },
+    "embed.output": {
+      "id": "embed.output",
+      "label": "Token embedding",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.norm.weight": {
+      "id": "param.backbone.layers.0.norm.weight",
+      "label": "backbone.layers.0.norm.weight",
+      "shape": [
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.norm_out": {
+      "id": "L0.norm_out",
+      "label": "Pre-SSM RMSNorm",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.mixer.in_proj.weight": {
+      "id": "param.backbone.layers.0.mixer.in_proj.weight",
+      "label": "backbone.layers.0.mixer.in_proj.weight",
+      "shape": [
+        8512,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.zxbcdt": {
+      "id": "L0.zxbcdt",
+      "label": "SSM in projection",
+      "shape": [
+        8,
+        8512
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.z": {
+      "id": "L0.z",
+      "label": "Gate Z",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.xbc": {
+      "id": "L0.xbc",
+      "label": "X, B, C stream",
+      "shape": [
+        8,
+        4352
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.dt": {
+      "id": "L0.dt",
+      "label": "Step size \u0394t",
+      "shape": [
+        8,
+        64
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.mixer.conv1d.weight": {
+      "id": "param.backbone.layers.0.mixer.conv1d.weight",
+      "label": "backbone.layers.0.mixer.conv1d.weight",
+      "shape": [
+        4352,
+        1,
+        4
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.xbc_conv": {
+      "id": "L0.xbc_conv",
+      "label": "Causal Conv1D output",
+      "shape": [
+        8,
+        4352
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.xbc_silu": {
+      "id": "L0.xbc_silu",
+      "label": "SiLU(Conv1D)",
+      "shape": [
+        8,
+        4352
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.x": {
+      "id": "L0.x",
+      "label": "SSM input X",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.b": {
+      "id": "L0.b",
+      "label": "SSM input matrix B",
+      "shape": [
+        8,
+        128
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.c": {
+      "id": "L0.c",
+      "label": "SSM output matrix C",
+      "shape": [
+        8,
+        128
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.mixer.A_log": {
+      "id": "param.backbone.layers.0.mixer.A_log",
+      "label": "backbone.layers.0.mixer.A_log",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.ssm_y": {
+      "id": "L0.ssm_y",
+      "label": "SSD scan output Y",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.z_silu": {
+      "id": "L0.z_silu",
+      "label": "SiLU(Z)",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.gated": {
+      "id": "L0.gated",
+      "label": "Y \u00d7 SiLU(Z)",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.mixer.norm.weight": {
+      "id": "param.backbone.layers.0.mixer.norm.weight",
+      "label": "backbone.layers.0.mixer.norm.weight",
+      "shape": [
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.gated_norm_out": {
+      "id": "L0.gated_norm_out",
+      "label": "Gated RMSNorm",
+      "shape": [
+        8,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.layers.0.mixer.out_proj.weight": {
+      "id": "param.backbone.layers.0.mixer.out_proj.weight",
+      "label": "backbone.layers.0.mixer.out_proj.weight",
+      "shape": [
+        2048,
+        4096
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "L0.out": {
+      "id": "L0.out",
+      "label": "SSM out projection",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "L0.residual": {
+      "id": "L0.residual",
+      "label": "SSM block residual",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.backbone.norm_f.weight": {
+      "id": "param.backbone.norm_f.weight",
+      "label": "backbone.norm_f.weight",
+      "shape": [
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "final.norm_out": {
+      "id": "final.norm_out",
+      "label": "Final RMSNorm",
+      "shape": [
+        8,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    },
+    "param.lm_head.weight": {
+      "id": "param.lm_head.weight",
+      "label": "lm_head.weight",
+      "shape": [
+        50288,
+        2048
+      ],
+      "dtype": "float32",
+      "role": "parameter"
+    },
+    "final.logits": {
+      "id": "final.logits",
+      "label": "LM head",
+      "shape": [
+        8,
+        50288
+      ],
+      "dtype": "float32",
+      "role": "activation"
+    }
+  },
+  "notes": {
+    "mode": "structure-only",
+    "desc": "Representative Mamba-2 SSM architecture: parallel in_proj (Z, X/B/C, \u0394t), causal depthwise Conv1D, SiLU, Selective State Space Duality (SSD) scan, gated RMSNorm, and output projection across 24 layers.",
+    "layer_count": 24
+  }
+}

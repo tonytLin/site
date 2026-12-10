@@ -146,8 +146,8 @@ main{
 }
 
 header{
-	padding-top: calc(var(--text-size) * 1);
-	padding-bottom: calc(var(--text-size) * 1);
+	padding-top: calc(var(--text-size) * .3);
+	padding-bottom: calc(var(--text-size) * .3);
 }
 
 #body_container{
@@ -164,13 +164,14 @@ main{
 #main_nav{
 	display: flex;
 	flex-direction: row;
+	align-items: center;
 	gap: 0 calc(var(--text-size) * 1.5);
 }
 
 #main_nav a{
 	color: var(--accent-color-two);
 	font-family: var(--heading-font-family);
-	font-size: calc(var(--text-size) * 1.125);
+	font-size: calc(var(--text-size) * .75);
 	letter-spacing: 0.5px;
 	text-decoration: none;
 }
@@ -179,6 +180,27 @@ main{
 #main_nav a:focus-visible{
 	color: var(--alternate-accent-color-two);
 	text-decoration: none;
+}
+
+#main_nav a.nav_github{
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-left: auto;
+	padding: 0;
+	border-radius: 3px;
+}
+
+#main_nav a.nav_github svg{
+	display: block;
+	width: 0.95em;
+	height: 0.95em;
+	fill: currentColor;
+}
+
+#main_nav a.nav_github:focus-visible{
+	outline: 2px solid var(--alternate-accent-color-two);
+	outline-offset: 3px;
 }
 
 /* --- Page intro -------------------------------------------------- */
@@ -293,6 +315,14 @@ main{
 	font-family: var(--heading-font-family);
 	font-size: calc(var(--text-size) * 0.95);
 	line-height: 1.25;
+}
+
+.book_card_description{
+	margin: 0;
+	color: var(--text-color);
+	font-family: var(--font-family);
+	font-size: calc(var(--text-size) * 0.78);
+	line-height: 1.45;
 }
 
 .book_card_author{
