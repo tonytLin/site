@@ -1,4 +1,4 @@
-Thank you to Open Library for the book covers
+Thanks to Open Library for book covers
 
 #### Add book
 
