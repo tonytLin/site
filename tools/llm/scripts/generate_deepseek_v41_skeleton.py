@@ -12,7 +12,21 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = ROOT / "tools/llm/assets/skeletons/deepseek-v41-flash-1017.json"
 
-T = 8
+T_TEXT = 8
+VISION_IMG = 56
+VISION_PATCH = 14
+VISION_GRID = VISION_IMG // VISION_PATCH  # 4x4 = 16 patches
+T_VISION_RAW = VISION_GRID * VISION_GRID  # 16
+VISION_POOL = 2
+T_VISION = T_VISION_RAW // (VISION_POOL * VISION_POOL)  # 4 pooled vision tokens
+T = T_TEXT + T_VISION  # 12 merged multimodal tokens (divisible by compress_ratio=2)
+
+VISION_DIM = 1152
+VISION_HEADS = 16
+VISION_HEAD_DIM = 72
+VISION_INTER = 4304
+VISION_LAYERS = 27
+
 VOCAB = 129280
 DIM = 5120
 LAYERS = 40
@@ -94,26 +108,109 @@ class Builder:
         self.producers[output] = nid
         return output
 
-    def linear(self, nid, label, x_id, out_shape, weight_shape, weight_name, section, layer, out_id):
+    def linear(self, nid, label, x_id, out_shape, weight_shape, weight_name, section, layer, out_id, extra_attrs=None):
         weight = self.param(weight_name, weight_shape)
         out = self.tensor(out_id, out_shape, label=label)
-        self.node(nid, "linear", label, [x_id], out, section, layer, {
+        attrs = {
             "weight": weight,
             "input_features": weight_shape[1],
             "output_features": weight_shape[0],
             "operation": "X @ Wᵀ",
-        })
+        }
+        if extra_attrs:
+            attrs.update(extra_attrs)
+        self.node(nid, "linear", label, [x_id], out, section, layer, attrs)
         return out
 
     def rmsnorm(self, nid, label, x_id, dim, weight_name, section, layer, out_id):
         weight = self.param(weight_name, [dim])
-        out = self.tensor(out_id, [T, dim], label=label)
+        in_shape = list(self.tensors[x_id]["shape"])
+        out = self.tensor(out_id, in_shape, label=label)
         self.node(nid, "rmsnorm", label, [x_id], out, section, layer, {
             "weight": weight,
             "epsilon": 1e-20,
             "operation": "x / rms(x) * weight",
         })
         return out
+
+
+def build_vision_branch(b: Builder) -> str:
+    """Build representative ViT vision encoder + 2D spatial pool + multimodal projector."""
+    img = b.tensor("input.image", [3, VISION_IMG, VISION_IMG], "input", "Input RGB image")
+    pe_weight = b.param("vision_encoder.patch_embed.weight", [VISION_DIM, 3, VISION_PATCH, VISION_PATCH])
+    patches = b.tensor("vision.patches", [T_VISION_RAW, VISION_DIM], "activation", "Vision patch tokens")
+    b.node("vision.patch_embed", "patch_embed", "Patch embed", [img], patches, "vision", -1, {
+        "weight": pe_weight,
+        "patch_size": VISION_PATCH,
+        "stride": VISION_PATCH,
+        "grid_h": VISION_GRID,
+        "grid_w": VISION_GRID,
+        "vision_layers": VISION_LAYERS,
+    })
+
+    v_norm1 = b.rmsnorm("vision.pre_attn_norm", "ViT pre-attn norm", patches, VISION_DIM,
+                        "vision_encoder.layers.0.attn_norm.weight", "vision", -1, "vision.pre_attn")
+    vq = b.linear("vision.q_proj", "ViT Q projection", v_norm1, [T_VISION_RAW, VISION_DIM],
+                  [VISION_DIM, VISION_DIM], "vision_encoder.layers.0.attn.q_proj.weight", "vision", -1, "vision.q")
+    vk = b.linear("vision.k_proj", "ViT K projection", v_norm1, [T_VISION_RAW, VISION_DIM],
+                  [VISION_DIM, VISION_DIM], "vision_encoder.layers.0.attn.k_proj.weight", "vision", -1, "vision.k")
+    vv = b.linear("vision.v_proj", "ViT V projection", v_norm1, [T_VISION_RAW, VISION_DIM],
+                  [VISION_DIM, VISION_DIM], "vision_encoder.layers.0.attn.v_proj.weight", "vision", -1, "vision.v")
+
+    vq_h = b.tensor("vision.q_heads", [VISION_HEADS, T_VISION_RAW, VISION_HEAD_DIM], "activation", "ViT Q heads")
+    vk_h = b.tensor("vision.k_heads", [VISION_HEADS, T_VISION_RAW, VISION_HEAD_DIM], "activation", "ViT K heads")
+    vv_h = b.tensor("vision.v_heads", [VISION_HEADS, T_VISION_RAW, VISION_HEAD_DIM], "activation", "ViT V heads")
+    b.node("vision.q_reshape", "reshape_heads", "ViT Q heads", [vq], vq_h, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    b.node("vision.k_reshape", "reshape_heads", "ViT K heads", [vk], vk_h, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    b.node("vision.v_reshape", "reshape_heads", "ViT V heads", [vv], vv_h, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+
+    v_scores = b.tensor("vision.scores", [VISION_HEADS, T_VISION_RAW, T_VISION_RAW], "activation", "ViT QK scores")
+    b.node("vision.qk_dot", "qk_dot", "ViT QKᵀ", [vq_h, vk_h], v_scores, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    v_scaled = b.tensor("vision.scores_scaled", [VISION_HEADS, T_VISION_RAW, T_VISION_RAW], "activation", "ViT scaled scores")
+    b.node("vision.scale", "scale", "Scale 1/√d", [v_scores], v_scaled, "vision", -1,
+           {"factor": 1.0 / (VISION_HEAD_DIM ** 0.5), "heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    v_probs = b.tensor("vision.probs", [VISION_HEADS, T_VISION_RAW, T_VISION_RAW], "activation", "ViT attn probs")
+    b.node("vision.softmax", "softmax", "ViT softmax", [v_scaled], v_probs, "vision", -1,
+           {"axis": -1, "heads": VISION_HEADS})
+    v_weighted = b.tensor("vision.weighted", [VISION_HEADS, T_VISION_RAW, VISION_HEAD_DIM], "activation", "ViT weighted V")
+    b.node("vision.weighted_values", "weighted_values", "ViT A · V", [v_probs, vv_h], v_weighted, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    v_concat = b.tensor("vision.concat", [T_VISION_RAW, VISION_DIM], "activation", "ViT concat heads")
+    b.node("vision.concat_heads", "concat_heads", "Concat heads", [v_weighted], v_concat, "vision", -1,
+           {"heads": VISION_HEADS, "head_dim": VISION_HEAD_DIM})
+    v_attn_out = b.linear("vision.o_proj", "ViT attn output", v_concat, [T_VISION_RAW, VISION_DIM],
+                          [VISION_DIM, VISION_DIM], "vision_encoder.layers.0.attn.o_proj.weight", "vision", -1, "vision.attn_out")
+    v_attn_res = b.tensor("vision.attn_residual", [T_VISION_RAW, VISION_DIM], "activation", "ViT attn residual")
+    b.node("vision.attn_residual_add", "residual_add", "ViT attn residual", [patches, v_attn_out], v_attn_res, "vision", -1, {})
+
+    v_norm2 = b.rmsnorm("vision.pre_ffn_norm", "ViT pre-MLP norm", v_attn_res, VISION_DIM,
+                        "vision_encoder.layers.0.ffn_norm.weight", "vision", -1, "vision.pre_ffn")
+    v_up = b.linear("vision.mlp_up", "ViT MLP up", v_norm2, [T_VISION_RAW, VISION_INTER],
+                    [VISION_INTER, VISION_DIM], "vision_encoder.layers.0.mlp.w1.weight", "vision", -1, "vision.mlp_up")
+    v_gelu = b.tensor("vision.mlp_gelu", [T_VISION_RAW, VISION_INTER], "activation", "ViT GELU")
+    b.node("vision.mlp_gelu_op", "gelu", "GELU", [v_up], v_gelu, "vision", -1, {"approximation": "gelu_pytorch_tanh"})
+    v_down = b.linear("vision.mlp_down", "ViT MLP down", v_gelu, [T_VISION_RAW, VISION_DIM],
+                      [VISION_DIM, VISION_INTER], "vision_encoder.layers.0.mlp.w2.weight", "vision", -1, "vision.mlp_down")
+    v_ffn_res = b.tensor("vision.ffn_residual", [T_VISION_RAW, VISION_DIM], "activation", "ViT block output")
+    b.node("vision.ffn_residual_add", "residual_add", "ViT MLP residual", [v_attn_res, v_down], v_ffn_res, "vision", -1, {})
+
+    v_pooled = b.tensor("vision.pooled", [T_VISION, VISION_DIM], "activation", "2D pooled vision tokens")
+    b.node("vision.pool2d", "pool2d", "2D spatial pool", [v_ffn_res], v_pooled, "vision", -1, {
+        "kernel_size": VISION_POOL,
+        "stride": VISION_POOL,
+        "grid_h": VISION_GRID,
+        "grid_w": VISION_GRID,
+        "pool_type": "avg",
+    })
+    v_norm_out = b.rmsnorm("vision.post_norm", "Vision RMSNorm", v_pooled, VISION_DIM,
+                           "vision_projector.norm.weight", "vision", -1, "vision.norm_out")
+    v_proj = b.linear("vision.projector", "Vision projector", v_norm_out, [T_VISION, DIM],
+                      [DIM, VISION_DIM], "vision_projector.linear.weight", "vision", -1, "vision.projected")
+    return v_proj
 
 
 def main():
@@ -139,17 +236,26 @@ def main():
             "candidate_source": layer == CANDIDATE_SOURCE,
         })
 
-    # Embedding
+    # Vision encoder -> projected into decoder hidden dimension
+    vision_proj = build_vision_branch(b)
+
+    # Embedding + multimodal merge before HC expand
     tok_weight = b.param("model.embed.weight", [VOCAB, DIM])
-    tokens = b.tensor("input.tokens", [T], "input", "Token ids")
-    embed = b.tensor("embed.output", [T, DIM], "activation", "Token embedding")
+    tokens = b.tensor("input.tokens", [T_TEXT], "input", "Token ids")
+    embed = b.tensor("embed.output", [T_TEXT, DIM], "activation", "Token embedding")
     b.node("embed.lookup", "embedding_lookup", "Token embedding", [tokens], embed, "embedding", -1, {
         "weight": tok_weight,
         "vocab_size": VOCAB,
         "embedding_dim": DIM,
     })
+    merged = b.tensor("embed.merged", [T, DIM], "activation", "Merged text+vision stream")
+    b.node("embed.modality_merge", "modality_merge", "Modality merge", [embed, vision_proj], merged, "embedding", -1, {
+        "mode": "concat",
+        "modalities": ["text", "vision"],
+        "token_counts": [T_TEXT, T_VISION],
+    })
     hc_embed = b.tensor("embed.hc", [T, HC, DIM], "activation", "Hyper-connection copies")
-    b.node("embed.hc_expand", "expand_copies", "HC copies ×4", [embed], hc_embed, "embedding", -1, {"copies": HC})
+    b.node("embed.hc_expand", "expand_copies", "HC copies ×4", [merged], hc_embed, "embedding", -1, {"copies": HC})
 
     variants = [
         ("sliding", "Sliding layer", 0, False, False, False),
@@ -286,7 +392,8 @@ def main():
             "window": WINDOW, "compress_ratio": ratio,
         })
         scores = b.tensor(f"{prefix}.scores", [HEADS, T, T + (T // ratio if ratio else 0)], "activation", "Attention scores")
-        b.node(f"{prefix}.sparse_attn", "sparse_attention", "Sparse attention QKᵀ", [q_rope, attn_kv], scores, "attention", layer, {
+        sparse_inputs = [q_rope, attn_kv] + ([idx_topk] if idx_topk else [])
+        b.node(f"{prefix}.sparse_attn", "sparse_attention", "Sparse attention QKᵀ", sparse_inputs, scores, "attention", layer, {
             "heads": HEADS, "head_dim": HEAD_DIM, "window": WINDOW, "index_topk": INDEX_TOPK,
         })
         probs = b.tensor(f"{prefix}.probs", [HEADS, T, T + (T // ratio if ratio else 0)], "activation", "Attention probabilities")
@@ -307,7 +414,7 @@ def main():
         })
         o_a = b.linear(f"{prefix}.wo_a", "Grouped output A", o_group, [T, O_GROUPS, O_LORA],
                        [O_GROUPS * O_LORA, O_GROUP_IN], f"model.layers.{layer}.attn.wo_a.weight", "attention", layer,
-                       f"{prefix}.o_a")
+                       f"{prefix}.o_a", extra_attrs={"groups": O_GROUPS, "group_output": O_LORA})
         o_flat = b.tensor(f"{prefix}.o_flat", [T, O_FLAT], "activation", "Grouped output flattened")
         b.node(f"{prefix}.o_flatten", "concat_heads", "Flatten groups", [o_a], o_flat, "attention", layer, {})
         attn_out = b.linear(f"{prefix}.wo_b", "Output up-projection", o_flat, [T, DIM],
@@ -413,6 +520,9 @@ def main():
                 "compress_ratios": COMPRESS_RATIOS,
                 "kv_source_layers": sorted(KV_SOURCES),
                 "index_source_layers": sorted(INDEX_SOURCES),
+                "vision_hidden_size": VISION_DIM,
+                "vision_num_layers": VISION_LAYERS,
+                "vision_patch_size": VISION_PATCH,
             },
             "layer_mode": "representative",
             "layer_labels": {
@@ -429,12 +539,12 @@ def main():
                 "3": {"attention": "compressed", "kv": "shared", "engram": False},
             },
             "layer_map_title": "40-layer forward order",
-            "layer_map_subtitle": "sliding window 128 · compressed KV layers 3–40 · 4 KV sources · 8 index sources · Engram at layers 2 & 15",
+            "layer_map_subtitle": "Vision ViT encoder · sliding window 128 · compressed KV layers 3–40 · Engram at layers 2 & 15",
             "card_lines": [
                 "40 layers · 64 heads · 384 experts",
                 "6 active experts/token · HC×4 · FP8/FP4",
+                "Vision ViT (1,152) + projector → modality merge",
                 "4 operation variants · 40-layer order above",
-                "text backbone · MTP & vision omitted",
             ],
             "precision": "float8/fp4",
             "batch_size": 1,
@@ -442,12 +552,12 @@ def main():
             "source": {
                 "upstream": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017",
                 "implementation": "inference/model.py",
-                "note": "Static representative text-backbone skeleton; vision encoder, MTP draft layers, and 384 experts are summarized.",
+                "note": "Static representative multimodal skeleton: ViT vision encoder + projector, 40-layer sparse/compressed backbone, Engram memory, and 384 routed MoE experts (MTP draft layers omitted).",
             },
         },
         "input": {
             "prompt": "",
-            "tokens": [0] * T,
+            "tokens": [0] * T_TEXT,
             "positions": list(range(T)),
             "batch_size": 1,
             "sequence_length": T,
@@ -456,7 +566,7 @@ def main():
         "tensors": b.tensors,
         "notes": {
             "mode": "structure-only",
-            "desc": "Representative DeepSeek V4.1 layers: sliding, sliding + Engram, compressed KV source + indexer, and compressed KV consumer. No weights, tokenizer, values, heatmaps, or final inference result.",
+            "desc": "Representative DeepSeek V4.1 multimodal skeleton: ViT vision encoder + projector, modality merge, Hyper-Connections, sliding, sliding + Engram, compressed KV source + indexer, and compressed KV consumer.",
             "layer_count": LAYERS,
         },
     }

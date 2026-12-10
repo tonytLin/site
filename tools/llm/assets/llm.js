@@ -1,9 +1,225 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { verifySkeleton } from './verify.js';
+import { buildBlockExplanation, renderLatex } from './explanations.js';
+import {
+	renderLayerMap,
+	highlightLayerMapTile,
+	clearLayerMapHighlight,
+} from './layer_map.js';
+import {
+	generateFromHuggingFace,
+	listCachedSkeletons,
+	saveCachedSkeleton,
+	getCachedSkeleton,
+	deleteCachedSkeleton,
+	clearCachedSkeletons,
+} from './hf_pyodide.js';
+
+/* --- DOM references ---------------------------------------------- */
 
 const stage = document.getElementById('llm-viewport');
+const loading = document.getElementById('llm-loading');
+const tooltip = document.getElementById('llm-tooltip');
+const resetButton = document.getElementById('llm-reset');
+const headToggleButton = document.getElementById('llm-head-toggle');
+const branch3DButton = document.getElementById('llm-3d-toggle');
+const flowToggleButton = document.getElementById('llm-flow-toggle');
+const flowResetButton = document.getElementById('llm-flow-reset');
+const flowSpeedInput = document.getElementById('llm-flow-speed');
+const flowSpeedVal = document.getElementById('llm-flow-speed-val');
+const flowStatus = document.getElementById('llm-flow-status');
+const modelCard = document.getElementById('llm-model-card');
+const layerMapContainer = document.getElementById('llm-layer-map');
+const headStack = stage ? stage.querySelector('.llm-head-stack') : null;
+const panel = document.getElementById('llm-panel');
+const panelToggle = document.getElementById('llm-panel-toggle');
+const panelToggleIcon = panelToggle ? panelToggle.querySelector('.llm-panel-toggle-icon') : null;
+const themeToggle = document.getElementById('llm-theme-toggle');
+const panelStatus = document.getElementById('llm-panel-status');
+
+// Presets
+const nanoSampleButton = document.getElementById('llm-load-nano');
+const gemmaSampleButton = document.getElementById('llm-load-gemma');
+const deepseekSampleButton = document.getElementById('llm-load-deepseek');
+const mambaSampleButton = document.getElementById('llm-load-mamba');
+const presetButtons = [nanoSampleButton, gemmaSampleButton, deepseekSampleButton, mambaSampleButton].filter(Boolean);
+
+// HF URL + live trace + cache
+const hfUrlInput = document.getElementById('llm-hf-url');
+const hfGenerateButton = document.getElementById('llm-hf-generate');
+const traceList = document.getElementById('llm-trace-list');
+const openTraceModalBtn = document.getElementById('llm-open-trace-modal');
+const cacheSection = document.getElementById('llm-cache-section');
+const cacheList = document.getElementById('llm-cache-list');
+const cacheClearBtn = document.getElementById('llm-cache-clear');
+
+// JSON & File controls + Modal
+const viewJsonBtn = document.getElementById('llm-view-json');
+const downloadJsonBtn = document.getElementById('llm-download-json');
+const openSkeletonButton = document.getElementById('llm-open-skeleton');
+const skeletonFileInput = document.getElementById('llm-skeleton-file');
+const jsonModal = document.getElementById('llm-json-modal');
+const jsonModalClose = document.getElementById('llm-json-modal-close');
+const tabJsonBtn = document.getElementById('llm-tab-json');
+const tabTraceBtn = document.getElementById('llm-tab-trace');
+const paneJson = document.getElementById('llm-pane-json');
+const paneTrace = document.getElementById('llm-pane-trace');
+const skeletonInput = document.getElementById('llm-skeleton-input');
+const copyJsonBtn = document.getElementById('llm-copy-json');
+const modalDownloadBtn = document.getElementById('llm-modal-download-json');
+const modalOpenFileBtn = document.getElementById('llm-modal-open-file');
+const renderSkeletonButton = document.getElementById('llm-render-skeleton');
+const traceDetailList = document.getElementById('llm-trace-detail-list');
+
+// Verification badge & Modal
+const verifyBadge = document.getElementById('llm-verify-badge');
+const verifyText = document.getElementById('llm-verify-text');
+const verifyModal = document.getElementById('llm-verify-modal');
+const verifyModalClose = document.getElementById('llm-verify-modal-close');
+const verifySummary = document.getElementById('llm-verify-summary');
+const verifyChecksEl = document.getElementById('llm-verify-checks');
+
+// Click-to-pin Inspector card
+const inspector = document.getElementById('llm-inspector');
+const inspectorClose = document.getElementById('llm-inspector-close');
+const inspectorTitle = document.getElementById('llm-inspector-title');
+const inspectorSubtitle = document.getElementById('llm-inspector-subtitle');
+const inspectorFormula = document.getElementById('llm-inspector-formula');
+const inspectorSymbols = document.getElementById('llm-inspector-symbols');
+const inspectorIntuition = document.getElementById('llm-inspector-intuition');
+const inspectorShapesWrap = document.getElementById('llm-inspector-shapes-wrap');
+const inspectorShapes = document.getElementById('llm-inspector-shapes');
+const inspectorLinksWrap = document.getElementById('llm-inspector-links-wrap');
+const inspectorLinks = document.getElementById('llm-inspector-links');
+
+const NANO_SKELETON_URL = '/tools/llm/assets/skeletons/nano-gpt.json';
+const GEMMA_SKELETON_URL = '/tools/llm/assets/skeletons/gemma-4-e4b.json';
+const DEEPSEEK_SKELETON_URL = '/tools/llm/assets/skeletons/deepseek-v41-flash-1017.json';
+const MAMBA_SKELETON_URL = '/tools/llm/assets/skeletons/mamba-2.json';
+
+/* --- Cohesive Light & Dark Palettes ------------------------------ */
+
+const THEME_PALETTE = {
+	light: {
+		section: {
+			vision: 0xbba6f2,
+			audio: 0xf2b591,
+			embedding: 0x9db8eb,
+			attention: 0x8acbec,
+			ssm: 0x76d6cf,
+			encoder: 0xa5b4fc,
+			mlp: 0x8cd6b9,
+			output: 0xd6a9cb,
+		},
+		outline: {
+			vision: 0x6d28d9,
+			audio: 0xc2410c,
+			embedding: 0x4f6fb8,
+			attention: 0x1d70a2,
+			ssm: 0x0f766e,
+			encoder: 0x4338ca,
+			mlp: 0x1f7a58,
+			output: 0x8f4a7e,
+		},
+		weight: 0xe8be6c,
+		weightOutline: 0xb4690e,
+		edge: {
+			data: 0x47668a,
+			residual: 0x0284c7,
+			shared_kv: 0x7c3aed,
+			weight: 0xb45309,
+			repeat: 0x0284c7,
+		},
+		line: 0x64748b,
+		scheduleCard: 0xe2e8f0,
+		schedule: {
+			sliding: { producer: 0x60a5fa, shared: 0x1d4ed8 },
+			full: { producer: 0xfb923c, shared: 0xc2410c },
+			compressed: { producer: 0x2dd4bf, shared: 0x0f766e },
+			ssm: { producer: 0x14b8a6, shared: 0x0f766e },
+			engram: 0xdb2777,
+		},
+		flow: {
+			node: 0x10b981,
+			nodeEmissive: 0x059669,
+			edge: 0x059669,
+			pulse: 0x059669,
+			tile: 0x0f172a,
+		},
+		inspect: {
+			edge: 0x2563eb,
+			emissive: 0x2563eb,
+		},
+	},
+	dark: {
+		section: {
+			vision: 0x624ea6,
+			audio: 0x9c553b,
+			embedding: 0x4a6cb0,
+			attention: 0x33779b,
+			ssm: 0x247d7a,
+			encoder: 0x4b5c99,
+			mlp: 0x357c63,
+			output: 0x89597c,
+		},
+		outline: {
+			vision: 0xc4b5fd,
+			audio: 0xfdba74,
+			embedding: 0x8cb3f5,
+			attention: 0x73c9f0,
+			ssm: 0x5eead4,
+			encoder: 0xa5b4fc,
+			mlp: 0x74ddb7,
+			output: 0xdda2ce,
+		},
+		weight: 0x946b2c,
+		weightOutline: 0xf5b841,
+		edge: {
+			data: 0x8bb4e3,
+			residual: 0x38bdf8,
+			shared_kv: 0xc084fc,
+			weight: 0xe8b65a,
+			repeat: 0x38bdf8,
+		},
+		line: 0x64748b,
+		scheduleCard: 0x1c2738,
+		schedule: {
+			sliding: { producer: 0x60a5fa, shared: 0x2563eb },
+			full: { producer: 0xfb923c, shared: 0xc2410c },
+			compressed: { producer: 0x2dd4bf, shared: 0x0f766e },
+			ssm: { producer: 0x2dd4bf, shared: 0x0f766e },
+			engram: 0xf472b6,
+		},
+		flow: {
+			node: 0x4ade80,
+			nodeEmissive: 0x22c55e,
+			edge: 0x86efac,
+			pulse: 0x86efac,
+			tile: 0xffffff,
+		},
+		inspect: {
+			edge: 0xfbbf24,
+			emissive: 0x60a5fa,
+		},
+	},
+};
+
+function palette() {
+	return THEME_PALETTE[currentTheme] || THEME_PALETTE.dark;
+}
+
+/* --- Runtime state ----------------------------------------------- */
+
+let currentTheme = 'dark';
+let currentSkeleton = null;
+let currentSkeletonText = '';
+let currentVerification = null;
+let currentTrace = [];
 let expandAllHeads = false;
+let branchView3D = false;
+
 let flowTimer = null;
 let flowRunning = false;
 let flowPaused = false;
@@ -11,107 +227,28 @@ let flowStep = 0;
 let flowSteps = [];
 let flowActiveItems = [];
 let flowDelay = 340;
-let flowLayerTiles = new Map();
 let flowHighlightedLayer = null;
 let flowLayerCount = 0;
-let branchView3D = false;
-let lastLabelCull = 0;
-let edgeLaneCounters = new Map();
 let flowNodeItems = new Map();
 let flowIncoming = new Map();
 let flowEdgeVisuals = new Map();
 let flowPulses = [];
-const loading = document.getElementById('llm-loading');
-const tooltip = document.getElementById('llm-tooltip');
-const resetButton = document.getElementById('llm-reset');
-const headToggleButton = document.getElementById('llm-head-toggle');
-const flowToggleButton = document.getElementById('llm-flow-toggle');
-const flowSpeedInput = document.getElementById('llm-flow-speed');
-const branch3DButton = document.getElementById('llm-3d-toggle');
-const flowStatus = document.getElementById('llm-flow-status');
-const modelCard = document.getElementById('llm-model-card');
-const panel = document.getElementById('llm-panel');
-const panelToggle = document.getElementById('llm-panel-toggle');
-const panelToggleIcon = panelToggle ? panelToggle.querySelector('.llm-panel-toggle-icon') : null;
-const themeToggle = document.getElementById('llm-theme-toggle');
-const nanoSampleButton = document.getElementById('llm-load-nano');
-const gemmaSampleButton = document.getElementById('llm-load-gemma');
-const deepseekSampleButton = document.getElementById('llm-load-deepseek');
-const skeletonInput = document.getElementById('llm-skeleton-input');
-const renderSkeletonButton = document.getElementById('llm-render-skeleton');
-const openSkeletonButton = document.getElementById('llm-open-skeleton');
-const skeletonFileInput = document.getElementById('llm-skeleton-file');
-const NANO_SKELETON_URL = '/tools/llm/assets/skeletons/nano-gpt.json';
-const GEMMA_SKELETON_URL = '/tools/llm/assets/skeletons/gemma-4-e4b.json';
-const DEEPSEEK_SKELETON_URL = '/tools/llm/assets/skeletons/deepseek-v41-flash-1017.json';
-const panelStatus = document.getElementById('llm-panel-status');
+let edgeVisualsByNode = new Map();
+let inspectedMesh = null;
+let lastLabelPass = 0;
+let managedLabels = [];
+let activeColumnsMap = new Map();
 
-const COLORS = {
-	weight: 0x111827,
-	processed: 0x6b7280,
-	line: 0x9aa4b2,
-	lineStrong: 0x7d889a,
-	flow: 0x6b7280,
-};
-
-const THEME_COLORS = {
-	light: {
-		weight: 0x111827,
-		processed: 0x8e99a8,
-		line: 0x9aa4b2,
-		lineStrong: 0x7d889a,
-		flow: 0x7b8798,
-	},
-	dark: {
-		weight: 0xffffff,
-		processed: 0x6b7280,
-		line: 0x475569,
-		lineStrong: 0x64748b,
-		flow: 0x94a3b8,
-	},
-};
-
-
-
-const SKELETON_COLORS = {
-	light: { embedding: 0x9aa8ba, attention: 0x8496ad, mlp: 0x8b9d8f, output: 0xa69780 },
-	dark: { embedding: 0x46566b, attention: 0x52647b, mlp: 0x4c5f52, output: 0x6a5b49 },
-};
-
-const SKELETON_WEIGHT_COLORS = {
-	light: 0xd7b98c,
-	dark: 0x6f5a3b,
-};
-
-const SCHEDULE_COLORS = {
-	light: {
-		sliding: { producer: 0x60a5fa, shared: 0x1d4ed8 },
-		full: { producer: 0xfb923c, shared: 0x9a3412 },
-		compressed: { producer: 0x2dd4bf, shared: 0x115e59 },
-		engram: 0xdb2777,
-	},
-	dark: {
-		sliding: { producer: 0x93c5fd, shared: 0x2563eb },
-		full: { producer: 0xfdba74, shared: 0xc2410c },
-		compressed: { producer: 0x5eead4, shared: 0x0f766e },
-		engram: 0xff5cc8,
-	},
-};
-
-const BLOCK_DEPTH = 1;
-const MAX_CUBE_AXIS = 24;
-const CUBE_SIZE = 0.42;
-const CUBE_PITCH = 0.48;
-const expandedCellGeometry = new THREE.BoxGeometry(1, 1, 1);
+/* --- Three.js Scene & Lighting ----------------------------------- */
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(28, 1, 1, 2000);
+const camera = new THREE.PerspectiveCamera(28, 1, 1, 3000);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.04;
 renderer.setClearColor(0x000000, 0);
 renderer.domElement.setAttribute('aria-hidden', 'true');
 stage.appendChild(renderer.domElement);
@@ -144,16 +281,31 @@ if (THREE.TOUCH) {
 }
 controls.zoomToCursor = true;
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xd9e1ef, 0.9));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
-keyLight.position.set(80, 120, 120);
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.05);
+scene.add(hemiLight);
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
+keyLight.position.set(80, 120, 140);
 scene.add(keyLight);
-const fillLight = new THREE.DirectionalLight(0xdce7ff, 0.6);
-fillLight.position.set(-120, 30, -70);
+const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.65);
+fillLight.position.set(-120, 40, -70);
 scene.add(fillLight);
-const rimLight = new THREE.DirectionalLight(0xffffff, 0.5);
-rimLight.position.set(0, -100, 30);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.45);
+rimLight.position.set(0, -100, 40);
 scene.add(rimLight);
+
+function syncLightingForTheme() {
+	if (currentTheme === 'light') {
+		hemiLight.intensity = 1.25;
+		keyLight.intensity = 1.15;
+		fillLight.intensity = 0.55;
+		renderer.toneMappingExposure = 1.0;
+	} else {
+		hemiLight.intensity = 0.95;
+		keyLight.intensity = 1.65;
+		fillLight.intensity = 0.65;
+		renderer.toneMappingExposure = 1.06;
+	}
+}
 
 let modelGroup = new THREE.Group();
 scene.add(modelGroup);
@@ -165,22 +317,17 @@ let initialDistance = 1;
 let hasInteracted = false;
 let hovered = null;
 let currentLabelScale = 1;
-let currentSpec = null;
-let currentView = 'skeleton';
-let currentSkeleton = null;
-let layerMode = 'collapsed';
 let isDragging = false;
+
+/* --- 3D Label & Line Helpers ------------------------------------- */
 
 function addLabel(text, x, y, z, options = {}) {
 	const element = document.createElement('div');
 	element.className = 'llm-label';
 	if (options.section) element.classList.add('llm-label--section');
 	else element.classList.add(options.kind === 'weight' ? 'llm-label--weight' : 'llm-label--processed');
-	if (options.sectionRight) element.classList.add('llm-label--section-right');
 	if (options.key) element.classList.add('llm-label--key');
-	if (!options.major && !options.section) {
-		element.classList.add('llm-label--minor');
-	}
+	if (!options.major && !options.section) element.classList.add('llm-label--minor');
 	element.textContent = text;
 	if (options.tone) {
 		const chip = document.createElement('i');
@@ -192,203 +339,34 @@ function addLabel(text, x, y, z, options = {}) {
 	if (options.producer) element.classList.add('llm-label--producer');
 	if (options.engram) element.classList.add('llm-label--engram');
 	if (options.tileLetter) element.classList.add('llm-label--tile-letter');
-	if (options.title) element.classList.add('llm-label--title');
-	if (options.subtitle) element.classList.add('llm-label--subtitle');
+	if (options.tileLetterLight) element.classList.add('llm-label--tile-letter-light');
+	if (options.weightBadge) element.classList.add('llm-label--weight-badge');
 	if (options.textColor) element.style.color = options.textColor;
+
 	const length = String(text).length;
 	if (options.section) {
 		if (length > 14) element.classList.add('llm-label--long');
-	} else if (length > 18) {
-		element.classList.add('llm-label--very-long');
-	} else if (length > 11) {
-		element.classList.add('llm-label--long');
+	} else if (!options.weightBadge) {
+		if (length > 18) {
+			element.classList.add('llm-label--very-long');
+		} else if (length > 11) {
+			element.classList.add('llm-label--long');
+		}
 	}
+
+	element._nudgeX = 0;
+	element._nudgeY = 0;
+	element._deoverlap = !options.weightBadge;
 
 	const label = new CSS2DObject(element);
 	label.position.set(x, y, z);
 	label.center.set(options.centerX ?? 0.5, options.centerY ?? 1);
 	modelGroup.add(label);
+	managedLabels.push(element);
 	return label;
 }
 
-function addLayerDescription(title, subtitle, x, y, z) {
-	const element = document.createElement('div');
-	element.className = 'llm-layer-description-object';
-	const heading = document.createElement('div');
-	heading.className = 'llm-layer-description-object-title';
-	heading.textContent = title;
-	const detail = document.createElement('div');
-	detail.className = 'llm-layer-description-object-subtitle';
-	detail.textContent = subtitle;
-	element.append(heading, detail);
-	const label = new CSS2DObject(element);
-	label.position.set(x, y, z);
-	label.center.set(0.5, 1);
-	modelGroup.add(label);
-	return label;
-}
-
-const WEIGHT_LOG_REFERENCE = 6.7;
-const WEIGHT_AREA_BASE = 90;
-
-function weightArea(rows, cols) {
-	const logCount = Math.log10(1 + rows * cols);
-	return WEIGHT_AREA_BASE * Math.pow(logCount / WEIGHT_LOG_REFERENCE, 1.5);
-}
-
-function gridForDims(rows, cols) {
-	rows = Math.max(1, Math.round(rows));
-	cols = Math.max(1, Math.round(cols));
-	const exact = rows <= MAX_CUBE_AXIS && cols <= MAX_CUBE_AXIS;
-	let displayRows = rows;
-	let displayCols = cols;
-	if (!exact) {
-		const scale = MAX_CUBE_AXIS / Math.max(rows, cols);
-		displayRows = Math.max(1, Math.round(rows * scale));
-		displayCols = Math.max(1, Math.round(cols * scale));
-	}
-	return {
-		exact,
-		rows: displayRows,
-		cols: displayCols,
-		w: displayCols * CUBE_PITCH,
-		h: displayRows * CUBE_PITCH,
-	};
-}
-
-function addExpandedBlock(name, kind, color, x, y, z, w, h, shape, options) {
-	const dims = options.blockDims || options.weightDims;
-	const grid = gridForDims(dims[0], dims[1]);
-	const blockW = w;
-	const blockH = h;
-	const scaled = blockW > grid.w + 0.01 || blockH > grid.h + 0.01;
-	let displayRows = grid.rows;
-	let displayCols = grid.cols;
-	if (scaled) {
-		displayCols = Math.max(1, Math.round(blockW / CUBE_PITCH));
-		displayRows = Math.max(1, Math.round(blockH / CUBE_PITCH));
-		const maxCells = 1400;
-		while (displayCols * displayRows > maxCells) {
-			if (displayCols >= displayRows) displayCols--;
-			else displayRows--;
-		}
-	}
-	const exact = !scaled && grid.exact;
-	const count = displayRows * displayCols;
-	const material = new THREE.MeshStandardMaterial({
-		color,
-		roughness: 0.5,
-		metalness: 0.06,
-		emissive: new THREE.Color(color),
-		emissiveIntensity: 0.055,
-	});
-	const cells = new THREE.InstancedMesh(expandedCellGeometry, material, count);
-	const dummy = new THREE.Object3D();
-	// Same cube size everywhere; the grid extent follows the tensor dimensions.
-	const totalW = blockW;
-	const totalH = blockH;
-	const pitchX = blockW / displayCols;
-	const pitchY = blockH / displayRows;
-	let index = 0;
-	for (let row = 0; row < displayRows; row++) {
-		for (let col = 0; col < displayCols; col++) {
-			dummy.position.set(
-				-totalW / 2 + (col + 0.5) * pitchX,
-				-totalH / 2 + (row + 0.5) * pitchY,
-				0
-			);
-			dummy.scale.set(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
-			dummy.updateMatrix();
-			cells.setMatrixAt(index++, dummy.matrix);
-		}
-	}
-	cells.instanceMatrix.needsUpdate = true;
-	cells.position.set(x, y, z);
-	cells.frustumCulled = false;
-	modelGroup.add(cells);
-
-
-
-	const hitbox = new THREE.Mesh(
-		new THREE.BoxGeometry(blockW, blockH, BLOCK_DEPTH),
-		new THREE.MeshBasicMaterial({
-			transparent: true,
-			opacity: 0,
-			depthWrite: false,
-			colorWrite: false,
-		})
-	);
-	hitbox.position.set(x, y, z);
-	const gridNote = exact ? '' : ` · grid ${displayRows}×${displayCols}`;
-	const labelY = options.labelBelow ? y - blockH / 2 - 0.55 : y + blockH / 2 + 0.55;
-	const labelX = options.labelSide === 'right' ? x + blockW / 2 + 0.7 : x;
-	hitbox.userData = {
-		name,
-		kind,
-		w: blockW,
-		h: blockH,
-		d: BLOCK_DEPTH,
-		baseEmissive: 0.055,
-		shape: `${shape}${gridNote}`,
-		visualMaterial: material,
-		visualMesh: cells,
-	};
-	modelGroup.add(hitbox);
-	blockMeshes.push(hitbox);
-	if (options.label !== false) {
-		addLabel(options.labelText || name, labelX, labelY, z + BLOCK_DEPTH / 2 + 0.04, {
-			kind,
-			major: options.major !== false,
-			key: options.key,
-		});
-	}
-	return hitbox;
-}
-
-function addBlock(name, kind, options) {
-	const { x, y, z = 0, w = 4, h = 2.4, major = true, label = true, shape = '', labelText = '', labelBelow = false, labelSide = 'center' } = options;
-	const color = COLORS[kind];
-	const expandedDims = options.blockDims || options.weightDims;
-	if ((kind === 'weight' || kind === 'processed') && Array.isArray(expandedDims)) {
-		return addExpandedBlock(name, kind, color, x, y, z, w, h, shape, {
-			...options,
-			label,
-			major,
-			labelText,
-		});
-	}
-	const material = new THREE.MeshStandardMaterial({
-		color,
-		roughness: 0.52,
-		metalness: 0.06,
-		emissive: new THREE.Color(color),
-		emissiveIntensity: 0.055,
-	});
-	const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, BLOCK_DEPTH), material);
-	mesh.position.set(x, y, z);
-	mesh.userData = {
-		name,
-		kind,
-		w,
-		h,
-		d: BLOCK_DEPTH,
-		baseEmissive: 0.055,
-		shape,
-	};
-	modelGroup.add(mesh);
-	blockMeshes.push(mesh);
-
-	if (label) {
-		addLabel(labelText || name, labelSide === 'right' ? x + w / 2 + 0.7 : x, labelBelow ? y - h / 2 - 0.55 : y + h / 2 + 0.55, z + BLOCK_DEPTH / 2 + 0.04, {
-			kind,
-			major,
-			key: options.key,
-		});
-	}
-	return mesh;
-}
-
-function addLine(points, color = COLORS.line, opacity = 0.5, z = 0) {
+function addLine(points, color, opacity = 0.4, z = 0) {
 	const geometry = new THREE.BufferGeometry().setFromPoints(
 		points.map(([x, y]) => new THREE.Vector3(x, y, z))
 	);
@@ -398,147 +376,177 @@ function addLine(points, color = COLORS.line, opacity = 0.5, z = 0) {
 	return line;
 }
 
-function roundedElbow(from, to, radius = 2.4) {
+/* --- Clean Rounded-Orthogonal 3D Arrow System -------------------- */
+
+function simplifyCollinear(vectors) {
+	const out = [];
+	for (const v of vectors) {
+		if (out.length && out[out.length - 1].distanceToSquared(v) < 0.0004) continue;
+		out.push(v.clone());
+	}
+	if (out.length <= 2) return out;
+	const cleaned = [out[0]];
+	for (let i = 1; i < out.length - 1; i++) {
+		const a = cleaned[cleaned.length - 1];
+		const b = out[i];
+		const c = out[i + 1];
+		const ab = b.clone().sub(a).normalize();
+		const bc = c.clone().sub(b).normalize();
+		if (ab.dot(bc) > 0.999) continue;
+		cleaned.push(b);
+	}
+	cleaned.push(out[out.length - 1]);
+	return cleaned;
+}
+
+function buildRoundedCurvePath(vectors, filletRadius = 1.25) {
+	const pts = simplifyCollinear(vectors);
 	const path = new THREE.CurvePath();
-	const dx = to.x - from.x;
-	if (Math.abs(dx) < 0.01) {
-		path.add(new THREE.LineCurve3(from, to));
+	if (pts.length < 2) return null;
+	if (pts.length === 2) {
+		path.add(new THREE.LineCurve3(pts[0], pts[1]));
 		return path;
 	}
-	const drop = Math.min(2.2, Math.max(1.0, (from.y - to.y) * 0.18));
-	const turnY = from.y - drop;
-	const points = [
-		from.clone(),
-		new THREE.Vector3(from.x, turnY, from.z),
-		new THREE.Vector3(to.x, turnY, from.z),
-		to.clone(),
-	];
-	let current = points[0];
-	for (let i = 1; i < points.length - 1; i++) {
-		const corner = points[i];
-		const previous = points[i - 1];
-		const next = points[i + 1];
-		const incoming = corner.clone().sub(previous).normalize();
-		const outgoing = next.clone().sub(corner).normalize();
-		const fillet = Math.min(
-			radius,
-			previous.distanceTo(corner) * 0.45,
-			corner.distanceTo(next) * 0.45
-		);
-		const start = corner.clone().addScaledVector(incoming, -fillet);
-		const end = corner.clone().addScaledVector(outgoing, fillet);
-		path.add(new THREE.LineCurve3(current, start));
+	let cursor = pts[0];
+	for (let i = 1; i < pts.length - 1; i++) {
+		const prev = pts[i - 1];
+		const corner = pts[i];
+		const next = pts[i + 1];
+		const lenIn = prev.distanceTo(corner);
+		const lenOut = corner.distanceTo(next);
+		const r = Math.min(filletRadius, lenIn * 0.42, lenOut * 0.42);
+		if (r < 0.05) {
+			path.add(new THREE.LineCurve3(cursor, corner));
+			cursor = corner;
+			continue;
+		}
+		const dirIn = corner.clone().sub(prev).normalize();
+		const dirOut = next.clone().sub(corner).normalize();
+		const start = corner.clone().addScaledVector(dirIn, -r);
+		const end = corner.clone().addScaledVector(dirOut, r);
+		if (cursor.distanceToSquared(start) > 0.0004) {
+			path.add(new THREE.LineCurve3(cursor, start));
+		}
 		path.add(new THREE.QuadraticBezierCurve3(start, corner, end));
-		current = end;
+		cursor = end;
 	}
-	path.add(new THREE.LineCurve3(current, to));
-	return path;
-}
-
-function flowCurve(from, to) {
-	const dx = to.x - from.x;
-	const dy = to.y - from.y;
-	const horizontal = Math.abs(dy) < 0.55 && Math.abs(dx) > 0.05;
-	if (horizontal) {
-		return new THREE.CubicBezierCurve3(
-			from,
-			new THREE.Vector3(from.x + dx * 0.45, from.y, from.z),
-			new THREE.Vector3(to.x - dx * 0.45, to.y, to.z),
-			to
-		);
+	if (cursor.distanceToSquared(pts[pts.length - 1]) > 0.0004) {
+		path.add(new THREE.LineCurve3(cursor, pts[pts.length - 1]));
 	}
-	const midY = (from.y + to.y) / 2;
-	return new THREE.CubicBezierCurve3(
-		from,
-		new THREE.Vector3(from.x, midY, from.z),
-		new THREE.Vector3(to.x, midY, to.z),
-		to
-	);
+	return path.curves.length ? path : null;
 }
 
-function addCurvedLine(start, end, color = COLORS.flow, opacity = 0.72, radius = 0.065) {
-	const from = new THREE.Vector3(start[0], start[1], start[2] ?? 0);
-	const to = new THREE.Vector3(end[0], end[1], end[2] ?? 0);
-	if (from.distanceToSquared(to) < 0.0001) return;
-	const curve = flowCurve(from, to);
-	const material = new THREE.MeshBasicMaterial({
-		color,
-		transparent: true,
-		opacity,
-		depthWrite: false,
-	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, radius, 4, false), material);
-	modelGroup.add(tube);
+function registerNodeEdge(nodeId, visual) {
+	if (!nodeId) return;
+	if (!edgeVisualsByNode.has(nodeId)) edgeVisualsByNode.set(nodeId, []);
+	edgeVisualsByNode.get(nodeId).push(visual);
 }
 
-function addElbowLine(start, end, color = COLORS.flow, opacity = 0.72) {
-	const from = new THREE.Vector3(start[0], start[1], start[2] ?? 0);
-	const to = new THREE.Vector3(end[0], end[1], end[2] ?? 0);
-	if (from.distanceToSquared(to) < 0.0001) return;
-	const path = roundedElbow(from, to, 2.4);
-	const material = new THREE.MeshBasicMaterial({
-		color,
-		transparent: true,
-		opacity,
-		depthWrite: false,
-	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 28, 0.1, 5, false), material);
-	modelGroup.add(tube);
-}
-
-function addArrow(start, end, color = COLORS.line, opacity = 0.65, thickness = 0.1, headHeight = 0.5, headRadius = 0.18, depthTest = true) {
-	const from = new THREE.Vector3(start[0], start[1], start[2] ?? 0);
-	const to = new THREE.Vector3(end[0], end[1], end[2] ?? 0);
-	const dx = to.x - from.x;
-	const dy = to.y - from.y;
-	if (Math.abs(dx) + Math.abs(dy) < 0.01) return;
-
-	const horizontal = Math.abs(dy) < 0.55 && Math.abs(dx) > 0.05;
-
-	const material = new THREE.MeshBasicMaterial({
-		color,
-		transparent: true,
-		opacity,
-		depthWrite: false,
-		depthTest,
-	});
-
-	if (horizontal) {
-		const curveToTip = flowCurve(from, to);
-		const direction = curveToTip.getTangentAt(1).normalize();
-		const tubeEnd = to.clone().addScaledVector(direction, -headHeight);
-		const curve = new THREE.CubicBezierCurve3(from, curveToTip.v1, curveToTip.v2, tubeEnd);
-		const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, thickness, 5, false), material);
-		modelGroup.add(tube);
-		const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
-		head.position.copy(to).addScaledVector(direction, -headHeight / 2);
-		head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-		modelGroup.add(head);
-		return;
-	}
-
-	// Vertical entry: hold a high horizontal run, then a tight rounded turn
-	// down into the target.
-	const direction = new THREE.Vector3(0, -1, 0);
-	const tubeEnd = to.clone().addScaledVector(direction, -headHeight);
-	const path = roundedElbow(from, tubeEnd, 2.4);
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 28, thickness, 5, false), material);
-	modelGroup.add(tube);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
-	head.position.copy(to).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
-}
-
-function registerFlowEdge(flowKey, material, curve) {
-	if (!flowEdgeVisuals.has(flowKey)) flowEdgeVisuals.set(flowKey, []);
-	flowEdgeVisuals.get(flowKey).push({
+function registerFlowEdge(flowKey, material, curve, fromId = null, toId = null) {
+	const visual = {
 		material,
 		curve,
 		baseColor: material.color.getHex(),
 		baseOpacity: material.opacity,
-	});
+	};
+	if (flowKey) {
+		if (!flowEdgeVisuals.has(flowKey)) flowEdgeVisuals.set(flowKey, []);
+		flowEdgeVisuals.get(flowKey).push(visual);
+	}
+	registerNodeEdge(fromId, visual);
+	registerNodeEdge(toId, visual);
+	return visual;
 }
+
+function addCleanArrow(points, opts = {}) {
+	if (!points || points.length < 2) return null;
+	const {
+		color = palette().edge.data,
+		opacity = currentTheme === 'light' ? 0.8 : 0.72,
+		thickness = 0.09,
+		headHeight = 0.54,
+		headRadius = 0.21,
+		fillet = 1.25,
+		flowKey = null,
+		fromId = null,
+		toId = null,
+		bezier = false,
+	} = opts;
+
+	const vectors = simplifyCollinear(points.map((p) => new THREE.Vector3(p[0], p[1], p[2] ?? 0)));
+	if (vectors.length < 2) return null;
+
+	const tip = vectors[vectors.length - 1].clone();
+	const prev = vectors[vectors.length - 2];
+	const totalLen = tip.distanceTo(prev);
+	if (totalLen < 0.05) return null;
+
+	const effectiveHead = Math.min(headHeight, totalLen * 0.65);
+	const effectiveRadius = headRadius * (effectiveHead / headHeight);
+	const direction = tip.clone().sub(prev).normalize();
+	const tubeEnd = tip.clone().addScaledVector(direction, -effectiveHead * 0.92);
+
+	let curve;
+	if (bezier && vectors.length === 2) {
+		const a = vectors[0];
+		const b = tubeEnd;
+		const midY = (a.y + b.y) / 2;
+		curve = new THREE.CubicBezierCurve3(
+			a,
+			new THREE.Vector3(a.x, midY, a.z),
+			new THREE.Vector3(b.x, midY, b.z),
+			b
+		);
+	} else {
+		const shaftPts = vectors.slice(0, -1);
+		shaftPts.push(tubeEnd);
+		curve = buildRoundedCurvePath(shaftPts, fillet);
+	}
+	if (!curve) return null;
+
+	const material = new THREE.MeshBasicMaterial({
+		color,
+		transparent: true,
+		opacity,
+		depthWrite: false,
+	});
+	const segs = Math.min(96, Math.max(18, vectors.length * 14));
+	const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, thickness, 8, false), material);
+	tube.frustumCulled = false;
+	modelGroup.add(tube);
+
+	const head = new THREE.Mesh(new THREE.ConeGeometry(effectiveRadius, effectiveHead, 12), material);
+	head.position.copy(tip).addScaledVector(direction, -effectiveHead / 2);
+	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+	modelGroup.add(head);
+
+	registerFlowEdge(flowKey, material, curve, fromId, toId);
+	return { curve, material };
+}
+
+function addWeightArrow(weight, target) {
+	if (!weight || !target) return;
+	const pal = palette();
+	const dir = target.x >= weight.x ? 1 : -1;
+	const z = ((weight.z || 0) + (target.z || 0)) / 2 + 0.35;
+	addCleanArrow(
+		[
+			[weight.x + (weight.w / 2 + 0.08) * dir, weight.y, z],
+			[target.x - (target.w / 2 + 0.1) * dir, target.y, z],
+		],
+		{
+			color: pal.edge.weight,
+			opacity: currentTheme === 'light' ? 0.68 : 0.56,
+			thickness: 0.06,
+			headHeight: 0.34,
+			headRadius: 0.14,
+			fillet: 0.4,
+			toId: target.node?.id || null,
+		}
+	);
+}
+
+/* --- Flow Playback Engine ---------------------------------------- */
 
 function clearFlowPulses() {
 	for (const pulse of flowPulses) {
@@ -550,19 +558,17 @@ function clearFlowPulses() {
 }
 
 function restoreFlowLayerTile() {
-	if (flowHighlightedLayer === null) return;
-	const tile = flowLayerTiles.get(flowHighlightedLayer);
-	if (tile) tile.material.color.setHex(tile.baseColor);
+	clearLayerMapHighlight();
 	flowHighlightedLayer = null;
 }
 
 function highlightFlowLayer(layer) {
 	if (layer === flowHighlightedLayer) return;
-	restoreFlowLayerTile();
-	if (!Number.isFinite(layer)) return;
-	const tile = flowLayerTiles.get(layer);
-	if (!tile) return;
-	tile.material.color.setHex(0xffffff);
+	if (!Number.isFinite(layer)) {
+		restoreFlowLayerTile();
+		return;
+	}
+	highlightLayerMapTile(layer);
 	flowHighlightedLayer = layer;
 }
 
@@ -586,6 +592,7 @@ function deactivateFlowItem(item) {
 }
 
 function resetFlowVisuals() {
+	stopFlowTimer();
 	clearFlowPulses();
 	for (const item of flowNodeItems.values()) deactivateFlowItem(item);
 	resetFlowEdges();
@@ -594,8 +601,9 @@ function resetFlowVisuals() {
 	flowStep = 0;
 	flowRunning = false;
 	flowPaused = false;
-	if (flowToggleButton) flowToggleButton.textContent = 'Play flow';
+	if (flowToggleButton) flowToggleButton.textContent = '▶ Play flow';
 	setFlowStatus('');
+	if (inspectedMesh) highlightInspectedConnections(inspectedMesh);
 }
 
 function setFlowStatus(message) {
@@ -673,10 +681,25 @@ function buildFlowPlan(skeleton) {
 		return byAttention ? byAttention.layer : detailList[0]?.layer ?? 0;
 	};
 
+	const visionNodes = nodes
+		.filter((node) => node.section === 'vision' && node.layer < 0)
+		.map((node) => node.id);
+	for (const level of topoLevels(skeleton, visionNodes)) steps.push({ nodeIds: level, phase: 'vision' });
+
+	const audioNodes = nodes
+		.filter((node) => node.section === 'audio' && node.layer < 0)
+		.map((node) => node.id);
+	for (const level of topoLevels(skeleton, audioNodes)) steps.push({ nodeIds: level, phase: 'audio' });
+
 	const embeddingNodes = nodes
 		.filter((node) => node.section === 'embedding' && node.layer < 0)
 		.map((node) => node.id);
 	for (const level of topoLevels(skeleton, embeddingNodes)) steps.push({ nodeIds: level, phase: 'embedding' });
+
+	const encoderNodes = nodes
+		.filter((node) => node.section === 'encoder')
+		.map((node) => node.id);
+	for (const level of topoLevels(skeleton, encoderNodes)) steps.push({ nodeIds: level, phase: 'encoder' });
 
 	for (const entry of schedule) {
 		const template = findTemplate(entry);
@@ -684,6 +707,7 @@ function buildFlowPlan(skeleton) {
 			.filter((node) => node.layer === template && (
 				node.section === 'attention' ||
 				node.section === 'mlp' ||
+				node.section === 'ssm' ||
 				(node.section === 'embedding' && node.layer >= 0)
 			))
 			.map((node) => node.id);
@@ -706,32 +730,37 @@ function buildFlowPlan(skeleton) {
 
 function spawnFlowPulse(curve) {
 	if (!curve) return;
-	const material = new THREE.MeshBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.95 });
+	const material = new THREE.MeshBasicMaterial({
+		color: palette().flow.pulse,
+		transparent: true,
+		opacity: 0.96,
+	});
 	const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 12), material);
 	mesh.frustumCulled = false;
 	modelGroup.add(mesh);
-	flowPulses.push({ curve, mesh, start: performance.now(), duration: 520 });
+	flowPulses.push({ curve, mesh, start: performance.now(), duration: Math.min(500, flowDelay * 1.15) });
 }
 
 function activateFlowNode(nodeId) {
 	const item = flowNodeItems.get(nodeId);
 	if (!item) return;
+	const fl = palette().flow;
 	if (item.visualMaterial) {
 		if (item.flowBaseColor === undefined) item.flowBaseColor = item.visualMaterial.color.getHex();
-		item.visualMaterial.color.setHex(0x4ade80);
-		item.visualMaterial.emissive.setHex(0x22c55e);
-		item.visualMaterial.emissiveIntensity = 0.9;
+		item.visualMaterial.color.setHex(fl.node);
+		item.visualMaterial.emissive.setHex(fl.nodeEmissive);
+		item.visualMaterial.emissiveIntensity = currentTheme === 'light' ? 0.35 : 0.85;
 	}
-	if (item.visualMesh) item.visualMesh.scale.setScalar(1.08);
+	if (item.visualMesh) item.visualMesh.scale.setScalar(1.07);
 	if (item.labelObject) item.labelObject.element.classList.add('llm-label--flow-active');
 	for (const key of flowIncoming.get(nodeId) || []) {
 		const visuals = flowEdgeVisuals.get(key);
 		if (!visuals) continue;
 		for (const visual of visuals) {
-			visual.material.color.setHex(0x86efac);
-			visual.material.opacity = 0.92;
+			visual.material.color.setHex(fl.edge);
+			visual.material.opacity = 0.95;
 		}
-		const curve = visuals.find((visual) => visual.curve)?.curve;
+		const curve = visuals.find((v) => v.curve)?.curve;
 		if (curve) spawnFlowPulse(curve);
 	}
 }
@@ -741,8 +770,8 @@ function flowStepForward() {
 		stopFlowTimer();
 		flowRunning = false;
 		flowPaused = false;
-		if (flowToggleButton) flowToggleButton.textContent = 'Replay flow';
-		setFlowStatus('Flow complete');
+		if (flowToggleButton) flowToggleButton.textContent = '↻ Replay flow';
+		setFlowStatus('Forward pass complete');
 		return;
 	}
 	for (const item of flowActiveItems) deactivateFlowItem(item);
@@ -757,14 +786,18 @@ function flowStepForward() {
 		if (item) flowActiveItems.push(item);
 		if (item && item.node) labels.push(item.node.label);
 	}
-	if (Number.isFinite(step.actualLayer)) {
-		highlightFlowLayer(step.actualLayer);
-	}
+	if (Number.isFinite(step.actualLayer)) highlightFlowLayer(step.actualLayer);
 	const visibleLabels = labels.slice(0, 3).join(' · ') + (labels.length > 3 ? ` +${labels.length - 3}` : '');
 	if (Number.isFinite(step.actualLayer)) {
 		setFlowStatus(`Layer ${step.actualLayer + 1}/${flowLayerCount} · ${step.attention} · ${visibleLabels}`);
+	} else if (step.phase === 'vision') {
+		setFlowStatus(`Vision encoder · ${visibleLabels}`);
+	} else if (step.phase === 'audio') {
+		setFlowStatus(`Audio encoder · ${visibleLabels}`);
+	} else if (step.phase === 'encoder') {
+		setFlowStatus(`Encoder · ${visibleLabels}`);
 	} else if (step.phase === 'embedding') {
-		setFlowStatus(`Token input → token embedding · ${visibleLabels}`);
+		setFlowStatus(`Embedding · ${visibleLabels}`);
 	} else {
 		setFlowStatus(`Output · ${visibleLabels}`);
 	}
@@ -776,7 +809,7 @@ function startFlow() {
 	if (flowStep >= flowSteps.length) resetFlowVisuals();
 	flowRunning = true;
 	flowPaused = false;
-	if (flowToggleButton) flowToggleButton.textContent = 'Pause flow';
+	if (flowToggleButton) flowToggleButton.textContent = '⏸ Pause flow';
 	stopFlowTimer();
 	flowStepForward();
 	flowTimer = setInterval(flowStepForward, flowDelay);
@@ -786,13 +819,14 @@ function pauseFlow() {
 	stopFlowTimer();
 	flowRunning = false;
 	flowPaused = true;
-	if (flowToggleButton) flowToggleButton.textContent = 'Resume flow';
+	if (flowToggleButton) flowToggleButton.textContent = '▶ Resume flow';
 	setFlowStatus('Flow paused');
 }
 
 function updateFlowSpeed() {
 	const value = flowSpeedInput ? Number(flowSpeedInput.value) : 6;
-	flowDelay = Math.max(80, 700 - value * 60);
+	if (flowSpeedVal) flowSpeedVal.textContent = `${value}×`;
+	flowDelay = Math.max(85, 720 - value * 62);
 	if (flowRunning) {
 		stopFlowTimer();
 		flowTimer = setInterval(flowStepForward, flowDelay);
@@ -811,7 +845,7 @@ function setupFlow(skeleton, nodeItems) {
 	flowRunning = false;
 	flowPaused = false;
 	flowActiveItems = [];
-	if (flowToggleButton) flowToggleButton.textContent = 'Play flow';
+	if (flowToggleButton) flowToggleButton.textContent = '▶ Play flow';
 	setFlowStatus('');
 }
 
@@ -830,796 +864,13 @@ function updateFlowPulses(now) {
 	}
 }
 
-function addSection(text, x, top, bottom, side = 'left') {
-	const middle = (top + bottom) / 2;
-	const isLeft = side === 'left';
-	addLabel(text, x + (isLeft ? -1.2 : 1.2), middle, 0, {
-		section: true,
-		sectionRight: !isLeft,
-		centerX: isLeft ? 1 : 0,
-		centerY: 0.5,
-	});
-	sectionLines.push(addLine([[x, top], [x, bottom]], COLORS.line, 0.32));
-	sectionLines.push(addLine([[x, top], [x + (isLeft ? 1.6 : -1.6), top]], COLORS.line, 0.32));
-	sectionLines.push(addLine([[x, bottom], [x + (isLeft ? 1.6 : -1.6), bottom]], COLORS.line, 0.32));
-}
+/* --- Skeleton Geometry & Layout Helpers -------------------------- */
 
-function addTokenRow(letters, y, sectionName, withSection = true) {
-	const spacing = 3.4;
-	const startX = -((letters.length - 1) * spacing) / 2;
-	letters.split('').forEach((letter, index) => {
-		const x = startX + index * spacing;
-		const mesh = addBlock(`Token ${letter}`, 'processed', {
-			x,
-			y,
-			w: 2.7,
-			h: 2.2,
-			d: 2.2,
-			label: false,
-		});
-		mesh.userData.name = `Token ${letter}`;
-		const element = document.createElement('div');
-		element.className = 'llm-token-letter';
-		element.textContent = letter;
-		const label = new CSS2DObject(element);
-		label.position.set(x, y, 1.2);
-		label.center.set(0.5, 0.5);
-		modelGroup.add(label);
-	});
-	if (withSection) addSection(sectionName, -47, y + 3.2, y - 3.2, 'left');
-}
-
-function setPanelStatus(message, isError = false) {
-	if (!panelStatus) return;
-	panelStatus.textContent = message;
-	panelStatus.classList.toggle('is-error', isError);
-}
-
-function updateModelCard(title, lines) {
-	if (!modelCard) return;
-	const titleEl = modelCard.querySelector('.llm-model-title');
-	const statsEl = modelCard.querySelector('.llm-model-stats');
-	if (titleEl) titleEl.textContent = title;
-	if (statsEl) {
-		statsEl.replaceChildren();
-		for (const line of lines) {
-			const span = document.createElement('span');
-			span.textContent = line;
-			statsEl.append(span);
-		}
-	}
-	showModelCard();
-}
-
-function clearScene() {
-	hideTooltip();
-	stopFlowTimer();
-	flowEdgeVisuals.clear();
-	edgeLaneCounters.clear();
-	flowLayerTiles.clear();
-	flowHighlightedLayer = null;
-	flowNodeItems = new Map();
-	flowSteps = [];
-	flowIncoming = new Map();
-	flowLayerCount = 0;
-	flowActiveItems = [];
-	scene.remove(modelGroup);
-	modelGroup = new THREE.Group();
-	scene.add(modelGroup);
-	blockMeshes.length = 0;
-	sectionLines.length = 0;
-	labelRenderer.domElement.replaceChildren();
-	hovered = null;
-	isDragging = false;
-}
-
-function finalizeBuild() {
-	hasInteracted = false;
-	isDragging = false;
-	currentLabelScale = 1;
-	stage.style.setProperty('--label-scale', '1');
-	showModelCard();
-	resize();
-}
-
-function pickNumber(...values) {
-	for (const value of values) {
-		if (typeof value === 'number' && Number.isFinite(value)) return value;
-		if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
-	}
-	return undefined;
-}
-
-function fmtNumber(value) {
-	return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US') : '—';
-}
-
-function titleCase(value) {
-	return String(value || '')
-		.replace(/[_-]+/g, ' ')
-		.replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function prettyActivation(value) {
-	const raw = String(value || 'gelu').toLowerCase();
-	if (raw.includes('gelu')) return raw.includes('tanh') ? 'GELU (tanh)' : 'GELU';
-	if (raw.includes('silu') || raw.includes('swish')) return 'SiLU';
-	if (raw.includes('relu')) return 'ReLU';
-	if (raw.includes('tanh')) return 'Tanh';
-	return titleCase(raw);
-}
-
-function normalizeConfig(raw) {
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-		throw new Error('Paste a JSON object, such as a Hugging Face config.json.');
-	}
-	const cfg = raw.text_config && typeof raw.text_config === 'object' ? raw.text_config : raw;
-	const topType = typeof raw.model_type === 'string' ? raw.model_type : '';
-	const modelType = typeof cfg.model_type === 'string' ? cfg.model_type : topType || 'transformer';
-	const layers = pickNumber(cfg.num_hidden_layers, cfg.n_layer, cfg.num_layers, cfg.n_layers, cfg.num_transformer_layers, cfg.decoder_layers);
-	const hidden = pickNumber(cfg.hidden_size, cfg.n_embd, cfg.d_model, cfg.dim, cfg.model_dim);
-	const heads = pickNumber(cfg.num_attention_heads, cfg.n_head, cfg.num_heads, cfg.attention_heads);
-	const kvHeads = pickNumber(cfg.num_key_value_heads, cfg.num_kv_heads, cfg.n_kv_heads, heads);
-	const vocab = pickNumber(cfg.vocab_size, cfg.vocab_size_per_layer_input);
-	const intermediate = pickNumber(cfg.intermediate_size, cfg.n_inner, cfg.ffn_dim, cfg.ffn_hidden_size, hidden ? hidden * 4 : undefined);
-	if (!layers || !hidden || !heads || !vocab) {
-		throw new Error('Could not find layer count, hidden size, attention heads, or vocabulary size in this config.');
-	}
-	const context = pickNumber(cfg.max_position_embeddings, cfg.n_positions, cfg.n_ctx, cfg.seq_length, cfg.max_seq_len);
-	const headDim = pickNumber(cfg.head_dim, cfg.head_size, cfg.attention_head_dim, cfg.global_head_dim, hidden / heads) || Math.round(hidden / heads);
-	const globalHeadDim = pickNumber(cfg.global_head_dim);
-	const qDim = heads * headDim;
-	const kvDim = kvHeads * headDim;
-	const normName = pickNumber(cfg.rms_norm_eps, cfg.rms_norm_epsilon) !== undefined ? 'RMSNorm' : 'LayerNorm';
-	const activation = prettyActivation(cfg.hidden_activation ?? cfg.hidden_act ?? cfg.activation_function);
-	const tie = Boolean(cfg.tie_word_embeddings ?? raw.tie_word_embeddings);
-	const layerTypes = Array.isArray(cfg.layer_types) ? cfg.layer_types : [];
-	const slidingLayers = layerTypes.filter((t) => String(t).includes('sliding')).length;
-	const fullLayers = layerTypes.filter((t) => String(t).includes('full')).length;
-	let layerPattern = `${layers} layers`;
-	if (slidingLayers && fullLayers) {
-		const ratio = slidingLayers / fullLayers;
-		layerPattern = Number.isInteger(ratio)
-			? `${ratio} sliding : 1 full`
-			: `${slidingLayers} sliding : ${fullLayers} full`;
-	} else if (slidingLayers) {
-		layerPattern = 'sliding attention';
-	} else if (fullLayers) {
-		layerPattern = 'full attention';
-	}
-	const perLayerHidden = pickNumber(cfg.hidden_size_per_layer_input, cfg.per_layer_input_dim);
-	const perLayerVocab = pickNumber(cfg.vocab_size_per_layer_input);
-	const hasPerLayer = Boolean(perLayerHidden && perLayerVocab);
-	const hasQkNorm = cfg.qk_norm === true || /^gemma/.test(topType) || /^gemma/.test(modelType);
-	const ropeParams = cfg.rope_parameters;
-	const hasRope = Boolean(ropeParams || cfg.rope_theta || cfg.rope_scaling || /^(gemma|llama|mistral|mixtral|qwen|phi3)/.test(modelType));
-	const partialRope = pickNumber(
-		ropeParams && ropeParams.full_attention ? ropeParams.full_attention.partial_rotary_factor : undefined,
-		cfg.partial_rotary_factor
-	);
-	const params = pickNumber(raw.n_params, raw.num_parameters, cfg.n_params, cfg.num_parameters);
-	const vision = raw.vision_config && typeof raw.vision_config === 'object' ? raw.vision_config : null;
-	const audio = raw.audio_config && typeof raw.audio_config === 'object' ? raw.audio_config : null;
-	const titleMap = {
-		gemma4: 'Gemma 4',
-		gemma4_text: 'Gemma 4',
-		gemma3: 'Gemma 3',
-		gemma3_text: 'Gemma 3',
-		gemma2: 'Gemma 2',
-		gemma: 'Gemma',
-		gpt2: 'GPT-2',
-		gpt_neo: 'GPT-Neo',
-		gptj: 'GPT-J',
-		gpt_neox: 'GPT-NeoX',
-		llama: 'Llama',
-		mistral: 'Mistral',
-		mixtral: 'Mixtral',
-		qwen2: 'Qwen2',
-		qwen3: 'Qwen3',
-		phi: 'Phi',
-		phi3: 'Phi-3',
-		falcon: 'Falcon',
-		mpt: 'MPT',
-		opt: 'OPT',
-		bloom: 'BLOOM',
-	};
-	const explicitName = [raw.name, raw.model_name, cfg.name, cfg.model_name].find((value) => typeof value === 'string' && value.trim());
-	const title = explicitName ? explicitName.trim() : (titleMap[topType] || titleMap[modelType] || titleCase(modelType || topType));
-	const architecture = Array.isArray(raw.architectures) && raw.architectures[0]
-		? raw.architectures[0]
-		: (Array.isArray(cfg.architectures) && cfg.architectures[0] ? cfg.architectures[0] : title);
-	return {
-		title,
-		architecture,
-		params,
-		modelType,
-		layers,
-		hidden,
-		heads,
-		kvHeads,
-		headDim,
-		globalHeadDim,
-		qDim,
-		kvDim,
-		intermediate,
-		vocab,
-		context,
-		activation,
-		normName,
-		tie,
-		layerTypes,
-		slidingLayers,
-		fullLayers,
-		layerPattern,
-		hasPerLayer,
-		perLayerHidden,
-		perLayerVocab,
-		hasQkNorm,
-		hasRope,
-		partialRope,
-		slidingWindow: pickNumber(cfg.sliding_window),
-		kvShared: pickNumber(cfg.num_kv_shared_layers),
-		numExperts: pickNumber(cfg.num_experts),
-		multimodal: Boolean(vision || audio),
-		vision,
-		audio,
-	};
-}
-
-function architectureStats(spec) {
-	const stats = [];
-	if (typeof spec.params === 'number') stats.push(`n_params = ${fmtNumber(spec.params)}`);
-	stats.push(`${spec.layers} layers · ${spec.heads} Q heads · ${spec.kvHeads} KV heads`);
-	stats.push(`${fmtNumber(spec.hidden)} hidden · ${fmtNumber(spec.vocab)} vocab`);
-	if (spec.slidingLayers && spec.fullLayers) stats.push(spec.layerPattern);
-	else if (spec.multimodal) stats.push('text backbone · vision + audio');
-	return stats;
-}
-
-function parseConfigText(text) {
-	if (!text || !text.trim()) throw new Error('Paste a config.json first.');
-	let raw;
-	try {
-		raw = JSON.parse(text);
-	} catch (error) {
-		throw new Error(`Invalid JSON: ${error.message}`);
-	}
-	return normalizeConfig(raw);
-}
-
-function addOp(text, x, y, z = 0.8) {
-	const element = document.createElement('div');
-	element.className = 'llm-op';
-	element.textContent = text;
-	const label = new CSS2DObject(element);
-	label.position.set(x, y, z);
-	label.center.set(0.5, 0.5);
-	modelGroup.add(label);
-}
-
-function buildArchitectureScene(spec) {
-	const flowZ = CUBE_SIZE * 0.5 + 0.03;
-	const layerCount = layerMode === 'expanded' ? spec.layers : 1;
-	const hidden = spec.hidden;
-	const qDim = spec.qDim;
-	const kvDim = spec.kvDim;
-	const attentionShape = `${spec.heads} Q heads · ${spec.kvHeads} KV heads${spec.slidingWindow ? ` · window ${fmtNumber(spec.slidingWindow)}` : ''}`;
-	const qWeightShape = `${fmtNumber(hidden)} × ${fmtNumber(qDim)}`;
-	const kvWeightShape = `${fmtNumber(hidden)} × ${fmtNumber(kvDim)}`;
-	const qVectorShape = `6 × ${fmtNumber(qDim)}`;
-	const kvVectorShape = `6 × ${fmtNumber(kvDim)}`;
-	const attentionExtras = [spec.hasQkNorm ? 'QK-Norm' : null, spec.hasRope ? 'RoPE' : null].filter(Boolean).join(' · ');
-	const matrixShape = `6 × 6 · ${spec.heads} heads${attentionExtras ? ` · ${attentionExtras}` : ''}`;
-	const projectionShape = `${fmtNumber(qDim)} × ${fmtNumber(hidden)}`;
-	const mlpUpShape = `${fmtNumber(hidden)} × ${fmtNumber(spec.intermediate)}`;
-	const mlpDownShape = `${fmtNumber(spec.intermediate)} × ${fmtNumber(hidden)}`;
-	const outputShape = `${fmtNumber(hidden)} × ${fmtNumber(spec.vocab)}`;
-
-	const ranks = [];
-	const allNodes = [];
-
-	function addRank(nodes) {
-		const rank = { nodes };
-		ranks.push(rank);
-		for (const node of nodes) allNodes.push(node);
-		return rank;
-	}
-
-	function blockNode(id, name, kind, options = {}) {
-		const dims = options.blockDims || options.weightDims;
-		const node = {
-			...options,
-			id,
-			name,
-			kind,
-			type: 'block',
-			labelSpace: options.labelSpace ?? 1.8,
-		};
-		if (Array.isArray(dims)) {
-			const grid = gridForDims(dims[0], dims[1]);
-			const aspect = grid.w / grid.h;
-			const area = Math.max(grid.w * grid.h, weightArea(dims[0], dims[1]));
-			node.w = Math.sqrt(area * aspect);
-			node.h = Math.sqrt(area / aspect);
-		}
-		return node;
-	}
-
-	function vectorNode(id, name, labelText, kind, count, vectorDim, shape, key = true) {
-		const dims = [count, vectorDim];
-		const node = {
-			id,
-			name,
-			labelText,
-			kind,
-			type: 'vector',
-			count,
-			vectorDim,
-			shape,
-			key,
-			labelSpace: 1.8,
-		};
-		const grid = gridForDims(dims[0], dims[1]);
-		const aspect = grid.w / grid.h;
-		const area = Math.max(grid.w * grid.h, weightArea(dims[0], dims[1]));
-		node.w = Math.sqrt(area * aspect);
-		node.h = Math.sqrt(area / aspect);
-		return node;
-	}
-
-	function tokenNode(id, letters) {
-		return {
-			id,
-			type: 'tokens',
-			letters,
-			w: (letters.length - 1) * 3.4 + 2.7,
-			h: 2.2,
-			labelSpace: 0.9,
-		};
-	}
-
-	const inputNode = tokenNode('input', '012345');
-	const embedNode = blockNode('embed', 'Token Embedding', 'weight', {
-		w: 18,
-		h: 4,
-		shape: `${fmtNumber(spec.vocab)} × ${fmtNumber(hidden)}`,
-		weightDims: [spec.vocab, hidden],
-		key: true,
-	});
-	const tokensNode = vectorNode('tokens', 'Token Vectors', 'Token Vectors', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
-	const pre1Node = blockNode('pre1', `Pre-${spec.normName} 1`, 'processed', {
-		w: 10,
-		h: 2.6,
-		shape: `${fmtNumber(hidden)}`,
-		blockDims: [6, hidden],
-		key: true,
-	});
-	const wqNode = blockNode('wq', 'Q Weights', 'weight', {
-		w: 7,
-		h: 6,
-		shape: qWeightShape,
-		weightDims: [hidden, qDim],
-		labelText: 'W_Q',
-		key: true,
-	});
-	const wkNode = blockNode('wk', 'K Weights', 'weight', {
-		w: 7,
-		h: 6,
-		shape: kvWeightShape,
-		weightDims: [hidden, kvDim],
-		labelText: 'W_K',
-		key: true,
-	});
-	const wvNode = blockNode('wv', 'V Weights', 'weight', {
-		w: 7,
-		h: 6,
-		shape: kvWeightShape,
-		weightDims: [hidden, kvDim],
-		labelText: 'W_V',
-		key: true,
-	});
-	const qNode = vectorNode('q', 'Q Vectors', 'Q', 'processed', 6, qDim, qVectorShape);
-	const kNode = vectorNode('k', 'K Vectors', 'K', 'processed', 6, kvDim, kvVectorShape);
-	const vNode = vectorNode('v', 'V Vectors', 'V', 'processed', 6, kvDim, kvVectorShape);
-	const attnNode = blockNode('attn', 'Attention Matrix', 'processed', {
-		w: 10,
-		h: 7,
-		shape: matrixShape,
-		labelText: 'QKᵀ/√d',
-		blockDims: [6, 6],
-		key: true,
-		labelSide: 'right',
-	});
-	const softmaxNode = blockNode('softmax', 'Attention Softmax', 'processed', {
-		w: 8,
-		h: 3,
-		shape: matrixShape,
-		labelText: 'softmax',
-		blockDims: [6, 6],
-		key: true,
-	});
-	const vweightedNode = vectorNode('vweighted', 'V Weighted', 'A · V', 'processed', 6, qDim, qVectorShape);
-	const oprojNode = blockNode('oproj', 'Output Projection', 'weight', {
-		w: 7,
-		h: 7,
-		shape: projectionShape,
-		weightDims: [qDim, hidden],
-		labelText: 'W_O',
-		key: true,
-	});
-	const attnoutNode = vectorNode('attnout', 'Attention Output', 'Attention Output', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
-	const post1Node = blockNode('post1', `Post-${spec.normName} 1`, 'processed', {
-		w: 10,
-		h: 2.6,
-		shape: `${fmtNumber(hidden)}`,
-		blockDims: [6, hidden],
-		key: true,
-	});
-	const pre2Node = blockNode('pre2', `Pre-${spec.normName} 2`, 'processed', {
-		w: 10,
-		h: 2.6,
-		shape: `${fmtNumber(hidden)}`,
-		blockDims: [6, hidden],
-		key: true,
-	});
-	const wupNode = blockNode('wup', 'MLP Up', 'weight', {
-		w: 9,
-		h: 6,
-		shape: mlpUpShape,
-		weightDims: [hidden, spec.intermediate],
-		labelText: 'W_up',
-		key: true,
-	});
-	const actNode = vectorNode('act', 'MLP Activation', spec.activation, 'processed', 6, spec.intermediate, `6 × ${fmtNumber(spec.intermediate)}`);
-	const wdownNode = blockNode('wdown', 'MLP Down', 'weight', {
-		w: 9,
-		h: 6,
-		shape: mlpDownShape,
-		weightDims: [spec.intermediate, hidden],
-		labelText: 'W_down',
-		key: true,
-	});
-	const mlpResultNode = vectorNode('mlpresult', 'MLP Result', 'MLP Result', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
-	const post2Node = blockNode('post2', `Post-${spec.normName} 2`, 'processed', {
-		w: 10,
-		h: 2.6,
-		shape: `${fmtNumber(hidden)}`,
-		blockDims: [6, hidden],
-		key: true,
-	});
-	const finalNode = blockNode('final', `Final ${spec.normName}`, 'processed', {
-		w: 10,
-		h: 2.6,
-		shape: `${fmtNumber(hidden)}`,
-		blockDims: [6, hidden],
-		key: true,
-	});
-	const headNode = blockNode('head', spec.tie ? 'Tied Output Head' : 'Output Head', 'weight', {
-		w: 16,
-		h: 5,
-		shape: `${outputShape}${spec.tie ? ' · tied' : ''}`,
-		weightDims: [hidden, spec.vocab],
-		labelText: 'W_vocabᵀ',
-		key: true,
-	});
-	const logitsNode = blockNode('logits', 'Logits', 'processed', {
-		w: 12,
-		h: 4,
-		shape: `${fmtNumber(spec.vocab)}`,
-		blockDims: [6, spec.vocab],
-		key: true,
-	});
-	const outsoftmaxNode = blockNode('outsoftmax', 'Output Softmax', 'processed', {
-		w: 10,
-		h: 3,
-		shape: 'vocab distribution',
-		labelText: 'softmax',
-		blockDims: [6, spec.vocab],
-		key: true,
-	});
-	const outputNode = tokenNode('output', '......');
-
-	const inputRank = addRank([inputNode]);
-	const embedRank = addRank([embedNode]);
-	const tokenRank = addRank([tokensNode]);
-	const pre1Rank = addRank([pre1Node]);
-	const qkvWRank = addRank([wqNode, wkNode, wvNode]);
-	const qkvVRank = addRank([qNode, kNode, vNode]);
-	const attnRank = addRank([attnNode]);
-	const softmaxRank = addRank([softmaxNode]);
-	const vweightedRank = addRank([vweightedNode]);
-	const oprojRank = addRank([oprojNode]);
-	const attnoutRank = addRank([attnoutNode]);
-	const post1Rank = addRank([post1Node]);
-	const pre2Rank = addRank([pre2Node]);
-	const mlpRank = addRank([wupNode, actNode, wdownNode]);
-	const mlpResultRank = addRank([mlpResultNode]);
-	const post2Rank = addRank([post2Node]);
-	let perLayerRank = null;
-	let perembedNode = null;
-	let perlayerNode = null;
-	if (spec.hasPerLayer) {
-		perembedNode = blockNode('perembed', 'Per-Layer Embedding', 'weight', {
-			w: 10,
-			h: 4,
-			shape: `${fmtNumber(spec.perLayerVocab)} × ${fmtNumber(spec.perLayerHidden)}`,
-			weightDims: [spec.perLayerVocab, spec.perLayerHidden],
-			labelText: 'Per-Layer Emb.',
-			key: true,
-			labelBelow: true,
-		});
-		perlayerNode = vectorNode('perlayer', 'Per-Layer Add', 'Per-Layer Add', 'processed', 6, hidden, `6 × ${fmtNumber(hidden)}`);
-		perLayerRank = addRank([perembedNode, perlayerNode]);
-		perLayerRank.nodeGap = 34;
-	}
-	const transformerRanks = [
-		pre1Rank,
-		qkvWRank,
-		qkvVRank,
-		attnRank,
-		softmaxRank,
-		vweightedRank,
-		oprojRank,
-		attnoutRank,
-		post1Rank,
-		pre2Rank,
-		mlpRank,
-		mlpResultRank,
-		post2Rank,
-	];
-	if (perLayerRank) transformerRanks.push(perLayerRank);
-	const baseRefs = {
-		pre1: pre1Node,
-		wq: wqNode,
-		wk: wkNode,
-		wv: wvNode,
-		q: qNode,
-		k: kNode,
-		v: vNode,
-		attn: attnNode,
-		softmax: softmaxNode,
-		vweighted: vweightedNode,
-		oproj: oprojNode,
-		attnout: attnoutNode,
-		post1: post1Node,
-		pre2: pre2Node,
-		wup: wupNode,
-		act: actNode,
-		wdown: wdownNode,
-		mlpresult: mlpResultNode,
-		post2: post2Node,
-		perembed: perembedNode,
-		perlayer: perlayerNode,
-		exit: perlayerNode || post2Node,
-	};
-	const layers = [{
-		refs: baseRefs,
-		ranks: transformerRanks,
-		index: 0,
-		topRank: pre1Rank,
-		bottomRank: perLayerRank || post2Rank,
-	}];
-
-	const finalRank = addRank([finalNode]);
-	const headRank = addRank([headNode]);
-	const logitsRank = addRank([logitsNode]);
-	const outsoftmaxRank = addRank([outsoftmaxNode]);
-	const outputRank = addRank([outputNode]);
-
-	// Clone the representative transformer block for all remaining layers.
-	if (layerCount > 1) {
-		const extraRanks = [];
-		for (let layerIndex = 1; layerIndex < layerCount; layerIndex++) {
-			const suffix = `-L${layerIndex + 1}`;
-			const cloneMap = new Map();
-			for (const rank of transformerRanks) {
-				for (const node of rank.nodes) {
-					const clone = { ...node, id: `${node.id}${suffix}`, suppressLabel: true };
-					cloneMap.set(node.id, clone);
-					allNodes.push(clone);
-				}
-			}
-			const cloneRanks = transformerRanks.map((rank) => ({
-				nodes: rank.nodes.map((node) => cloneMap.get(node.id)),
-				nodeGap: rank.nodeGap,
-			}));
-			const cloneRefs = {};
-			for (const [key, node] of Object.entries(baseRefs)) {
-				cloneRefs[key] = node ? cloneMap.get(node.id) : null;
-			}
-			const clonedLayer = {
-				refs: cloneRefs,
-				ranks: cloneRanks,
-				index: layerIndex,
-				topRank: cloneRanks[0],
-				bottomRank: cloneRanks[cloneRanks.length - 1],
-			};
-			layers.push(clonedLayer);
-			extraRanks.push(...cloneRanks);
-		}
-		const finalIndex = ranks.indexOf(finalRank);
-		ranks.splice(finalIndex, 0, ...extraRanks);
-	}
-
-	// Relative layout: every rank gets its height from its blocks, every block
-	// gets its position from its rank and neighbours.
-	const RANK_GAP = 5.5;
-	const NODE_GAP = 16;
-	let cursor = 0;
-	for (const rank of ranks) {
-		rank.labelSpace = Math.max(...rank.nodes.map((node) => node.labelSpace ?? (node.type === 'tokens' ? 0.9 : 1.8)));
-		rank.height = Math.max(...rank.nodes.map((node) => node.h));
-		rank.blockTop = cursor - rank.labelSpace;
-		rank.bottom = rank.blockTop - rank.height;
-		rank.top = cursor;
-		const nodeGap = rank.nodeGap ?? NODE_GAP;
-		const width = rank.nodes.reduce((sum, node) => sum + node.w, 0) + nodeGap * (rank.nodes.length - 1);
-		rank.left = -width / 2;
-		rank.right = width / 2;
-		let x = rank.left;
-		for (const node of rank.nodes) {
-			node.x = x + node.w / 2;
-			node.y = rank.blockTop - rank.height / 2;
-			node.left = node.x - node.w / 2;
-			node.right = node.x + node.w / 2;
-			x += node.w + nodeGap;
-		}
-		cursor = rank.bottom - RANK_GAP;
-	}
-
-	function drawNode(node) {
-		if (node.type === 'tokens') {
-			addTokenRow(node.letters, node.y, null, false);
-			return;
-		}
-		if (node.type === 'vector') {
-			addBlock(node.name, node.kind, {
-				x: node.x,
-				y: node.y,
-				w: node.w,
-				h: node.h,
-				shape: node.shape,
-				blockDims: [node.count, node.vectorDim],
-				labelText: node.labelText,
-				key: node.key,
-				label: !node.suppressLabel,
-			});
-			return;
-		}
-		addBlock(node.name, node.kind, {
-			x: node.x,
-			y: node.y,
-			w: node.w,
-			h: node.h,
-			shape: node.shape,
-			labelText: node.labelText,
-			key: node.key,
-			weightDims: node.weightDims,
-			blockDims: node.blockDims,
-			labelBelow: node.labelBelow,
-			labelSide: node.labelSide,
-			label: !node.suppressLabel,
-		});
-	}
-
-	for (const rank of ranks) {
-		for (const node of rank.nodes) drawNode(node);
-	}
-
-	// Sections are derived from the same rank positions.
-	const globalLeft = Math.min(...allNodes.map((node) => node.left));
-	const sectionX = globalLeft - 7;
-	addSection('Input', sectionX, inputRank.top, inputRank.bottom, 'left');
-	addSection('Embedding', sectionX, embedRank.top, tokenRank.bottom, 'left');
-	if (layerCount > 1) {
-		addSection('Transformer', sectionX, layers[0].topRank.top, layers[0].bottomRank.bottom, 'left');
-	} else {
-		addSection(`Transformer ×${spec.layers}`, sectionX, layers[0].topRank.top, layers[0].bottomRank.bottom, 'left');
-	}
-	addSection('Output', sectionX, finalRank.top, outputRank.bottom, 'left');
-
-	function connect(from, to, color = COLORS.flow, opacity = 0.8) {
-		addArrow(
-			[from.x, from.y - from.h / 2, flowZ],
-			[to.x, to.y + to.h / 2, flowZ],
-			color,
-			opacity
-		);
-	}
-
-	function wireLayer(layer, incoming) {
-		const r = layer.refs;
-		connect(incoming, r.pre1, COLORS.processed, 0.85);
-
-		// Q/K/V projections.
-		connect(r.pre1, r.wq, COLORS.flow, 0.75);
-		connect(r.pre1, r.wk, COLORS.flow, 0.75);
-		connect(r.pre1, r.wv, COLORS.flow, 0.75);
-		connect(r.wq, r.q, COLORS.flow, 0.72);
-		connect(r.wk, r.k, COLORS.flow, 0.72);
-		connect(r.wv, r.v, COLORS.flow, 0.72);
-		const qkvSources = [r.q, r.k, r.v];
-		const sourceBottom = Math.min(...qkvSources.map((node) => node.y - node.h / 2));
-		const attentionTop = r.attn.y + r.attn.h / 2;
-		const convergeY = Math.max(attentionTop + 1.0, sourceBottom - 2.6);
-		const converge = new THREE.Vector3(r.attn.x, convergeY, flowZ);
-		for (const node of qkvSources) {
-			addElbowLine(
-				[node.x, node.y - node.h / 2, flowZ],
-				[converge.x, converge.y, flowZ],
-				COLORS.flow,
-				0.72
-			);
-		}
-		addArrow(
-			[converge.x, converge.y, flowZ],
-			[r.attn.x, r.attn.y + r.attn.h / 2, flowZ],
-			COLORS.flow,
-			0.8
-		);
-
-		// Attention arithmetic.
-		connect(r.attn, r.softmax, COLORS.flow, 0.75);
-		connect(r.softmax, r.vweighted, COLORS.flow, 0.75);
-		connect(r.vweighted, r.oproj, COLORS.flow, 0.75);
-		connect(r.oproj, r.attnout, COLORS.flow, 0.75);
-		connect(r.attnout, r.post1, COLORS.processed, 0.85);
-
-		if (layer.index === 0) {
-			if (attentionExtras) addOp(attentionExtras, layer.ranks[2].left - 4, r.q.y, 0.8);
-			addOp('+', 0, (r.attnout.y - r.attnout.h / 2 + r.post1.y + r.post1.h / 2) / 2, 0.8);
-		}
-
-		// MLP.
-		connect(r.post1, r.pre2, COLORS.processed, 0.85);
-		connect(r.pre2, r.wup, COLORS.flow, 0.75);
-		addArrow(
-			[r.wup.x + r.wup.w / 2, r.wup.y, flowZ],
-			[r.act.x - r.act.w / 2, r.act.y, flowZ],
-			COLORS.flow,
-			0.75
-		);
-		addArrow(
-			[r.act.x + r.act.w / 2, r.act.y, flowZ],
-			[r.wdown.x - r.wdown.w / 2, r.wdown.y, flowZ],
-			COLORS.flow,
-			0.75
-		);
-		connect(r.wdown, r.mlpresult, COLORS.flow, 0.75);
-		connect(r.mlpresult, r.post2, COLORS.processed, 0.85);
-		if (layer.index === 0) {
-			addOp('+', 0, (r.mlpresult.y - r.mlpresult.h / 2 + r.post2.y + r.post2.h / 2) / 2, 0.8);
-		}
-
-		// Optional per-layer embedding.
-		if (r.perlayer) {
-			connect(r.post2, r.perlayer, COLORS.processed, 0.8);
-			addArrow(
-				[r.perembed.x + r.perembed.w / 2, r.perembed.y, flowZ],
-				[r.perlayer.x - r.perlayer.w / 2, r.perlayer.y, flowZ],
-				COLORS.flow,
-				0.75
-			);
-			if (layer.index === 0) addOp('⊕ layer', (r.perembed.right + r.perlayer.left) / 2, r.perlayer.y, 0.8);
-			return r.perlayer;
-		}
-		return r.post2;
-	}
-
-	// Input → embedding → token vectors, then every transformer layer.
-	connect(inputNode, embedNode, COLORS.processed, 0.85);
-	connect(embedNode, tokensNode, COLORS.processed, 0.85);
-	let previous = tokensNode;
-	for (const layer of layers) {
-		previous = wireLayer(layer, previous);
-	}
-	connect(previous, finalNode, COLORS.processed, 0.85);
-	connect(finalNode, headNode, COLORS.flow, 0.8);
-	connect(headNode, logitsNode, COLORS.flow, 0.8);
-	connect(logitsNode, outsoftmaxNode, COLORS.flow, 0.8);
-	connect(outsoftmaxNode, outputNode, COLORS.processed, 0.85);
-}
-
+const HEAD_STACK_DEPTH = 4.4;
+const HEAD_OPS = new Set([
+	'reshape_heads', 'repeat_kv', 'qk_dot', 'scale', 'causal_mask',
+	'softmax', 'weighted_values', 'sparse_attention',
+]);
 
 function skeletonBlockSize(shape) {
 	const dims = Array.isArray(shape) && shape.length ? shape : [1];
@@ -1638,8 +889,8 @@ function skeletonBlockSize(shape) {
 	rows = Math.max(1, rows);
 	cols = Math.max(1, cols);
 	return {
-		w: THREE.MathUtils.clamp(3.2 + Math.log2(cols + 1) * 1.05, 4, 9.5),
-		h: THREE.MathUtils.clamp(1.9 + Math.log2(rows + 1) * 1.05, 2.2, 6.8),
+		w: THREE.MathUtils.clamp(3.4 + Math.log2(cols + 1) * 1.0, 4.2, 9.2),
+		h: THREE.MathUtils.clamp(2.0 + Math.log2(rows + 1) * 0.95, 2.3, 6.2),
 	};
 }
 
@@ -1649,641 +900,11 @@ function headStackDepth(item) {
 }
 
 function headStackZ(item, index) {
-	if (!item || !item.headInfo) return 0.6;
+	if (!item || !item.headInfo) return 0.45;
 	const depth = headStackDepth(item);
 	const step = depth / item.headInfo.slabs;
 	return -depth / 2 + (index + 0.5) * step;
 }
-
-function addSkeletonSkipArrow(source, target, sourceZ, targetZ, opacity, lane = 0, color = COLORS.flow, depthTest = true, thickness = 0.075) {
-	const xOut = Math.max(source.x + source.w / 2, target.x + target.w / 2) + 5 + lane * 1.7;
-	const from = new THREE.Vector3(source.x + source.w / 2, source.y, sourceZ);
-	const to = new THREE.Vector3(target.x + target.w / 2, target.y, targetZ);
-	const controlA = new THREE.Vector3(xOut, from.y, sourceZ);
-	const controlB = new THREE.Vector3(xOut, to.y, targetZ);
-	const curve = new THREE.CubicBezierCurve3(from, controlA, controlB, to);
-	const direction = curve.getTangentAt(1).normalize();
-	const headHeight = 0.46;
-	const tip = to.clone();
-	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
-	const tubeCurve = new THREE.CubicBezierCurve3(from, controlA, controlB, tubeEnd);
-	const material = new THREE.MeshBasicMaterial({
-		color,
-		transparent: true,
-		opacity,
-		depthWrite: false,
-		depthTest,
-	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 28, thickness, 4, false), material);
-	modelGroup.add(tube);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(color === COLORS.flow ? 0.15 : 0.22, headHeight, 8), material);
-	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
-}
-
-function addRoutedArrow(points, color = 0xa9c6e8, opacity = 0.5, thickness = 0.08, headHeight = 0.42, headRadius = 0.16, flowKey = null) {
-	if (!points || points.length < 2) return;
-	const vectors = points.map((point) => new THREE.Vector3(point[0], point[1], point[2] ?? 0));
-	const tip = vectors[vectors.length - 1];
-	const previous = vectors[vectors.length - 2];
-	const direction = tip.clone().sub(previous);
-	if (direction.lengthSq() < 0.0001) return;
-	direction.normalize();
-	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
-	vectors[vectors.length - 1] = tubeEnd;
-	const path = new THREE.CatmullRomCurve3(vectors, false, 'centripetal');
-	const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 32, thickness, 4, false), material);
-	modelGroup.add(tube);
-	if (flowKey) registerFlowEdge(flowKey, material, path);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
-	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
-	return { curve: path, material };
-}
-
-class MinHeap {
-	constructor() { this.items = []; }
-	push(item) {
-		const items = this.items;
-		items.push(item);
-		let index = items.length - 1;
-		while (index > 0) {
-			const parent = (index - 1) >> 1;
-			if (items[parent].priority <= item.priority) break;
-			items[index] = items[parent];
-			index = parent;
-		}
-		items[index] = item;
-	}
-	pop() {
-		const items = this.items;
-		if (!items.length) return null;
-		const top = items[0];
-		const last = items.pop();
-		if (items.length && last) {
-			items[0] = last;
-			let index = 0;
-			while (true) {
-				const left = index * 2 + 1;
-				const right = left + 1;
-				let smallest = index;
-				if (left < items.length && items[left].priority < items[smallest].priority) smallest = left;
-				if (right < items.length && items[right].priority < items[smallest].priority) smallest = right;
-				if (smallest === index) break;
-				[items[index], items[smallest]] = [items[smallest], items[index]];
-				index = smallest;
-			}
-		}
-		return top;
-	}
-	get length() { return this.items.length; }
-}
-
-function createRouter(items) {
-	const step = 3.0;
-	const margin = 1.6;
-	const pad = 22;
-	let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-	for (const item of items) {
-		minX = Math.min(minX, item.x - item.w / 2);
-		maxX = Math.max(maxX, item.x + item.w / 2);
-		minY = Math.min(minY, item.y - item.h / 2);
-		maxY = Math.max(maxY, item.y + item.h / 2);
-	}
-	minX -= pad; maxX += pad; minY -= pad; maxY += pad;
-	const cols = Math.max(2, Math.ceil((maxX - minX) / step) + 1);
-	const rows = Math.max(2, Math.ceil((maxY - minY) / step) + 1);
-	const blocked = new Uint8Array(cols * rows);
-	const usage = new Uint16Array(cols * rows);
-	const indexOf = (x, y) => {
-		const cx = Math.round((x - minX) / step);
-		const cy = Math.round((y - minY) / step);
-		return { cx: Math.min(cols - 1, Math.max(0, cx)), cy: Math.min(rows - 1, Math.max(0, cy)) };
-	};
-	const idOf = (cx, cy) => cy * cols + cx;
-	const insideBlocked = (cx, cy) => cx < 0 || cy < 0 || cx >= cols || cy >= rows || blocked[idOf(cx, cy)] === 1;
-
-	for (const item of items) {
-		const left = item.x - item.w / 2 - margin;
-		const right = item.x + item.w / 2 + margin;
-		const top = item.y + item.h / 2 + margin;
-		const bottom = item.y - item.h / 2 - margin;
-		const a = indexOf(left, top);
-		const b = indexOf(right, bottom);
-		for (let cy = Math.min(a.cy, b.cy); cy <= Math.max(a.cy, b.cy); cy++) {
-			for (let cx = Math.min(a.cx, b.cx); cx <= Math.max(a.cx, b.cx); cx++) {
-				blocked[idOf(cx, cy)] = 1;
-			}
-		}
-	}
-
-	function nearestFree(x, y) {
-		const base = indexOf(x, y);
-		if (!insideBlocked(base.cx, base.cy)) return base;
-		for (let radius = 1; radius < 14; radius++) {
-			for (let dx = -radius; dx <= radius; dx++) {
-				for (let dy = -radius; dy <= radius; dy++) {
-					if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
-					const cx = base.cx + dx;
-					const cy = base.cy + dy;
-					if (!insideBlocked(cx, cy)) return { cx, cy };
-				}
-			}
-		}
-		return base;
-	}
-
-	function route(source, target) {
-		const start = { x: source.x, y: source.y - source.h / 2 - 1.4 };
-		const end = { x: target.x, y: target.y + target.h / 2 + 1.4 };
-		const startCell = nearestFree(start.x, start.y);
-		const endCell = nearestFree(end.x, end.y);
-		const startId = idOf(startCell.cx, startCell.cy);
-		const endId = idOf(endCell.cx, endCell.cy);
-		const gScore = new Float32Array(cols * rows).fill(Infinity);
-		const came = new Int32Array(cols * rows).fill(-1);
-		const closed = new Uint8Array(cols * rows);
-		gScore[startId] = 0;
-		const heap = new MinHeap();
-		heap.push({ id: startId, cx: startCell.cx, cy: startCell.cy, priority: Math.abs(startCell.cx - endCell.cx) + Math.abs(startCell.cy - endCell.cy) });
-		while (heap.length) {
-			const current = heap.pop();
-			if (!current || closed[current.id]) continue;
-			if (current.id === endId) break;
-			closed[current.id] = 1;
-			const neighbors = [
-				[current.cx + 1, current.cy],
-				[current.cx - 1, current.cy],
-				[current.cx, current.cy + 1],
-				[current.cx, current.cy - 1],
-			];
-			for (const [cx, cy] of neighbors) {
-				if (insideBlocked(cx, cy)) continue;
-				const id = idOf(cx, cy);
-				if (closed[id]) continue;
-				const congestion = Math.min(usage[id] * 0.14, 5);
-				const tentative = gScore[current.id] + 1 + congestion;
-				if (tentative < gScore[id]) {
-					gScore[id] = tentative;
-					came[id] = current.id;
-					const heuristic = Math.abs(cx - endCell.cx) + Math.abs(cy - endCell.cy);
-					heap.push({ id, cx, cy, priority: tentative + heuristic });
-				}
-			}
-		}
-		if (came[endId] < 0 && startId !== endId) return null;
-		const cells = [];
-		let cursor = endId;
-		while (cursor >= 0) {
-			const cx = cursor % cols;
-			const cy = Math.floor(cursor / cols);
-			cells.push({ x: minX + cx * step, y: minY + cy * step });
-			if (cursor === startId) break;
-			cursor = came[cursor];
-		}
-		cells.reverse();
-		// Prefer lanes that do not overlap previous arrows.
-		for (const cell of cells) {
-			const { cx, cy } = indexOf(cell.x, cell.y);
-			const id = idOf(cx, cy);
-			usage[id] = Math.min(65535, usage[id] + 1);
-		}
-		const points = [{ x: start.x, y: start.y }, ...cells, { x: end.x, y: end.y }];
-		const simplified = [points[0]];
-		for (let index = 1; index < points.length - 1; index++) {
-			const prev = simplified[simplified.length - 1];
-			const current = points[index];
-			const next = points[index + 1];
-			const sameX = Math.abs(prev.x - current.x) < 0.01 && Math.abs(current.x - next.x) < 0.01;
-			const sameY = Math.abs(prev.y - current.y) < 0.01 && Math.abs(current.y - next.y) < 0.01;
-			if (sameX || sameY) continue;
-			simplified.push(current);
-		}
-		simplified.push(points[points.length - 1]);
-		return simplified;
-	}
-
-	return { route };
-}
-
-function addPathArrow(points, color = 0xa9c6e8, opacity = 0.5, thickness = 0.1, headHeight = 0.45, headRadius = 0.18, flowKey = null) {
-	if (!points || points.length < 2) return;
-	const vectors = points.map((point) => new THREE.Vector3(point[0], point[1], point[2] ?? 0));
-	const tip = vectors[vectors.length - 1];
-	const previous = vectors[vectors.length - 2];
-	const direction = tip.clone().sub(previous);
-	if (direction.lengthSq() < 0.0001) return;
-	direction.normalize();
-	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
-	vectors[vectors.length - 1] = tubeEnd;
-	const path = new THREE.CurvePath();
-	for (let index = 0; index < vectors.length - 1; index++) path.add(new THREE.LineCurve3(vectors[index], vectors[index + 1]));
-	const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 32, thickness, 4, false), material);
-	modelGroup.add(tube);
-	if (flowKey) registerFlowEdge(flowKey, material, path);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(headRadius, headHeight, 8), material);
-	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
-}
-
-function addWeightArrow(weight, target) {
-	if (!weight || !target) return;
-	const direction = target.x >= weight.x ? 1 : -1;
-	addRoutedArrow([
-		[weight.x + (weight.w / 2) * direction, weight.y, (weight.z || 0) + 0.55],
-		[target.x - (target.w / 2) * direction, target.y, (target.z || 0) + 0.55],
-	], 0xd7b98f, 0.36, 0.055, 0.28, 0.12);
-}
-
-function addSkeletonEdge(source, target, isWeight = false, flowKey = null, route = null) {
-	if (!source || !target) return;
-	const sourceHeads = source.headInfo ? source.headInfo.slabs : 1;
-	const targetHeads = target.headInfo ? target.headInfo.slabs : 1;
-	const bothHeads = Boolean(source.headInfo && target.headInfo);
-	const count = (expandAllHeads && bothHeads) ? Math.max(1, Math.min(sourceHeads, targetHeads)) : 1;
-	for (let index = 0; index < count; index++) {
-		const sourceIndex = source.headInfo
-			? (count === 1 ? Math.floor(sourceHeads / 2) : Math.round((index / (count - 1)) * (sourceHeads - 1)))
-			: 0;
-		const targetIndex = target.headInfo
-			? (count === 1 ? Math.floor(targetHeads / 2) : Math.round((index / (count - 1)) * (targetHeads - 1)))
-			: 0;
-		const sourceZ = (source.z || 0) + (source.headInfo ? headStackZ(source, sourceIndex) : 0.6);
-		const targetZ = (target.z || 0) + (target.headInfo ? headStackZ(target, targetIndex) : 0.6);
-		if (route && route.length > 1) {
-			const points3 = route.map((point, pointIndex) => {
-				const ratio = pointIndex / (route.length - 1);
-				return [point.x, point.y, sourceZ + (targetZ - sourceZ) * ratio];
-			});
-			addPathArrow(points3, 0xa9c6e8, count > 1 ? 0.42 : 0.55, count > 1 ? 0.06 : 0.1, 0.45, 0.18, flowKey);
-		} else if (Math.abs(target.x - source.x) < 0.2) {
-			addRoutedArrow([
-				[source.x, source.y - source.h / 2, sourceZ],
-				[target.x, target.y + target.h / 2, targetZ],
-			], 0xa9c6e8, 0.5, 0.1, 0.45, 0.18, flowKey);
-		} else {
-			const laneY = Math.min(source.y - source.h / 2 - 1.2, Math.max(target.y + target.h / 2 + 1.6, (source.y + target.y) / 2));
-			addRoutedArrow([
-				[source.x, source.y - source.h / 2, sourceZ],
-				[source.x, laneY, sourceZ],
-				[target.x, laneY, targetZ],
-				[target.x, target.y + target.h / 2, targetZ],
-			], 0xa9c6e8, 0.5, 0.1, 0.45, 0.18, flowKey);
-		}
-	}
-}
-
-function addResidualArrow(source, target, sourceColumn, targetColumn, flowKey = null) {
-	if (!source || !target || !sourceColumn || !targetColumn) return;
-	const z = HEAD_STACK_DEPTH / 2 + 0.35;
-	const gapX = (sourceColumn.right + targetColumn.left) / 2;
-	const targetEdgeX = target.x - target.w / 2;
-	const from = new THREE.Vector3(source.x + source.w / 2, source.y, z);
-	const to = new THREE.Vector3(targetEdgeX, target.y, z);
-	const points = [
-		from,
-		new THREE.Vector3(gapX, source.y, z),
-		new THREE.Vector3(gapX, target.y, z),
-		to,
-	];
-	const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.05);
-	const direction = curve.getTangentAt(1).normalize();
-	const headHeight = 0.48;
-	const tip = to.clone();
-	const tubeEnd = tip.clone().addScaledVector(direction, -headHeight);
-	const tubePoints = points.slice(0, -1);
-	tubePoints.push(tubeEnd);
-	const tubeCurve = new THREE.CatmullRomCurve3(tubePoints, false, 'catmullrom', 0.05);
-	const material = new THREE.MeshBasicMaterial({
-		color: 0x38bdf8,
-		transparent: true,
-		opacity: 0.65,
-		depthWrite: false,
-	});
-	const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 36, 0.12, 4, false), material);
-	modelGroup.add(tube);
-	if (flowKey) registerFlowEdge(flowKey, material, tubeCurve);
-	const head = new THREE.Mesh(new THREE.ConeGeometry(0.18, headHeight, 8), material);
-	head.position.copy(tip).addScaledVector(direction, -headHeight / 2);
-	head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-	modelGroup.add(head);
-}
-
-function skeletonShortLabel(node) {
-	const label = String(node.label || node.id).replace(/^Layer \d+ · /, '');
-	const labels = {
-		'Token embedding lookup': 'Token',
-		'Position embedding lookup': 'Pos',
-		'Embedding add': 'Embed +',
-		'LayerNorm 1': 'LN1',
-		'LayerNorm 2': 'LN2',
-		'QKV projection': 'QKV',
-		'Q slice': 'Q',
-		'K slice': 'K',
-		'V slice': 'V',
-		'Q heads': 'Q h',
-		'K heads': 'K h',
-		'V heads': 'V h',
-		'QKᵀ dot products': 'QKᵀ',
-		'Scale 1/√d': 'scale',
-		'Causal mask': 'mask',
-		'Attention softmax': 'softmax',
-		'A · V': 'A·V',
-		'Concat heads': 'concat',
-		'Attention output projection': 'attn out',
-		'Attention residual': 'attn +',
-		'MLP up': 'up',
-		'GELU': 'GELU',
-		'MLP down': 'down',
-		'MLP residual': 'mlp +',
-		'Final LayerNorm': 'final LN',
-		'LM head': 'LM head',
-		'Output softmax': 'softmax',
-		'Argmax': 'argmax',
-		'Pre-attn RMSNorm': 'pre-attn',
-		'Post-attn RMSNorm': 'post-attn',
-		'Pre-FFN RMSNorm': 'pre-ffn',
-		'Post-FFN RMSNorm': 'post-ffn',
-		'Q projection': 'Q proj',
-		'K projection': 'K proj',
-		'V projection': 'V proj',
-		'Q RMSNorm': 'Q norm',
-		'K RMSNorm': 'K norm',
-		'V RMSNorm': 'V norm',
-		'Q RoPE': 'Q rope',
-		'K RoPE': 'K rope',
-		'Repeat K heads': 'K rep',
-		'Repeat V heads': 'V rep',
-		'Attn output': 'O proj',
-		'Gate projection': 'Gate',
-		'Up projection': 'Up',
-		'Down projection': 'Down',
-		'Final RMSNorm': 'Final norm',
-		'Logit softcap': 'Softcap',
-		'PLE inject': 'PLE',
-		'Shared K': 'K cache',
-		'Shared V': 'V cache',
-		'Sliding attention residual in': 'Sliding residual in',
-		'Full attention residual in': 'Full residual in',
-		'KV-shared · Q-only residual in': 'Shared residual in',
-		'Q down-projection': 'Q down',
-		'Q up-projection': 'Q up',
-		'KV latent projection': 'KV latent',
-		'KV RMSNorm': 'KV norm',
-		'Attention RMSNorm': 'Attn norm',
-		'Output up-projection': 'O up',
-		'Grouped output A': 'O group A',
-		'Group into 8': 'Group 8',
-		'Flatten groups': 'Flatten',
-		'Shared expert gate': 'Sh gate',
-		'Shared expert up': 'Sh up',
-		'Shared expert down': 'Sh down',
-		'MoE router': 'Router',
-		'sqrtsoftplus + top-6': 'Top-6',
-		'384 routed experts · top-6': 'Experts',
-		'Routed + shared expert': 'MoE +',
-		'Compressed source + indexer': 'Compressed source',
-		'Compressed consumer': 'Compressed consumer',
-		'Sliding + Engram': 'Sliding + Engram',
-	};
-	return labels[label] || label;
-}
-
-function addSkeletonCrossArrow(source, target, flowKey = null) {
-	if (!source || !target) return;
-	const sourceRight = source.x + source.w / 2;
-	const targetLeft = target.x - target.w / 2;
-	const gapX = (sourceRight + targetLeft) / 2;
-	const z = 0.6;
-	addRoutedArrow([
-		[sourceRight, source.y, z],
-		[gapX, source.y, z],
-		[gapX, target.y, z],
-		[targetLeft, target.y, z],
-	], 0xa9c6e8, 0.5, 0.09, 0.42, 0.16, flowKey);
-}
-
-function skeletonDetails(node, isWeight = false, tensorInfo = null) {
-	const attrs = (node && node.attrs) || {};
-	const label = (node && node.label) || 'Operation';
-	const weightShape = tensorInfo && tensorInfo.shape ? `[${tensorInfo.shape.join(', ')}]` : '';
-	if (isWeight) {
-		return {
-			description: `The learned parameter matrix for ${label}. Skeleton mode shows its shape only, not its values.`,
-			formula: weightShape ? `W ∈ R${weightShape}` : 'W = learned parameter',
-			meta: 'Fixed parameter · values omitted',
-		};
-	}
-	const inputFeatures = attrs.input_features;
-	const outputFeatures = attrs.output_features;
-	const headCount = attrs.heads;
-	const headDim = attrs.head_dim;
-	const factor = attrs.factor;
-	const epsilon = attrs.epsilon;
-	const details = {
-		kind: 'Operation',
-		description: label,
-		formula: '',
-		meta: '',
-	};
-	switch (node.op) {
-		case 'embedding_lookup':
-			details.description = 'Gathers one learned embedding row for each token id. This is a lookup, not a matrix multiplication.';
-			details.formula = 'E[token_ids]';
-			details.meta = `${attrs.vocab_size ? `${Number(attrs.vocab_size).toLocaleString()} vocab × ` : ''}${attrs.embedding_dim || 'embedding'} channels`;
-			break;
-		case 'input':
-			details.description = 'The residual-stream tensor entering this representative layer. It stands in for the output of the previous layer.';
-			details.formula = 'x = residual_stream';
-			break;
-		case 'cache_read':
-			details.description = 'Reads K or V from an earlier layer. Gemma 4 shared-KV layers compute queries only and reuse cached keys/values.';
-			details.formula = 'K, V = shared_cache[layer]';
-			break;
-		case 'add':
-			details.description = 'Adds two tensors elementwise. Every element is combined with the corresponding element in the other tensor.';
-			details.formula = 'y = a + b';
-			break;
-		case 'layernorm':
-			details.description = 'Normalizes each token vector to zero mean and unit variance, then applies a learned scale and bias.';
-			details.formula = `y = (x - mean(x)) / sqrt(var(x) + ${epsilon ?? 'ε'}) * γ + β`;
-			details.meta = epsilon ? `ε = ${epsilon}` : '';
-			break;
-		case 'rmsnorm':
-			details.description = 'Normalizes each token vector by its root mean square, then applies a learned per-channel scale. Unlike LayerNorm, it does not subtract the mean.';
-			details.formula = `y = x / sqrt(mean(x²) + ${epsilon ?? 'ε'}) * γ`;
-			details.meta = epsilon ? `ε = ${epsilon}` : '';
-			break;
-		case 'linear':
-			details.description = label.includes('Q') || label.includes('K') || label.includes('V')
-				? 'Projects each token vector into query, key, or value space using a learned matrix.'
-				: label.includes('LM head')
-					? 'Projects the final hidden state into one logit per vocabulary token.'
-					: 'Applies a learned linear projection to every token vector. This is the matrix multiplication shown as @.';
-			details.formula = 'Y = X @ Wᵀ';
-			details.meta = (Number.isFinite(inputFeatures) && Number.isFinite(outputFeatures))
-				? `${inputFeatures} → ${outputFeatures} channels`
-				: '';
-			break;
-		case 'slice':
-			details.description = 'Selects a contiguous channel range from the fused QKV tensor. The three slices become the query, key, and value tensors.';
-			details.formula = 'Q, K, V = split(QKV, axis=1)';
-			details.meta = attrs.start !== undefined ? `channels ${attrs.start}–${attrs.stop}` : '';
-			break;
-		case 'reshape_heads':
-			details.description = 'Splits the channel dimension into independent attention heads. Each head gets its own slice of the vector.';
-			details.formula = `[T, ${headCount || 'H'} × ${headDim || 'D'}] → [${headCount || 'H'}, T, ${headDim || 'D'}]`;
-			details.meta = headCount && headDim ? `${headCount} heads · head dim ${headDim}` : '';
-			break;
-		case 'repeat_kv':
-			details.description = 'Repeats grouped key/value heads so there is one K/V head per query head. This is how grouped-query attention (GQA) matches shapes.';
-			details.formula = `K, V: ${attrs.groups || 'G'} KV heads → ${headCount || 'H'} query heads`;
-			details.meta = attrs.groups ? `${attrs.groups} query heads share each KV head` : '';
-			break;
-		case 'qk_dot':
-			details.description = 'For every attention head, computes the dot product between each query vector and each key vector. The result is the attention score matrix before scaling and masking.';
-			details.formula = 'S_h = Q_h @ K_hᵀ';
-			details.meta = headCount && headDim ? `${headCount} heads · head dim ${headDim}` : '';
-			break;
-		case 'scale':
-			details.description = 'Scales the attention logits by 1/√head_dim. This keeps the softmax from becoming too peaked as head size grows.';
-			details.formula = `S' = S × ${factor ?? '1/√d'}`;
-			details.meta = factor ? `factor = ${Number(factor).toFixed(4)}` : '';
-			break;
-		case 'causal_mask':
-			details.description = attrs.sliding_window
-				? `Masks future positions and limits each query to the previous ${attrs.sliding_window} tokens. This is the sliding-window attention pattern.`
-				: 'Masks future positions so a token can only attend to itself and earlier tokens.';
-			details.formula = attrs.sliding_window
-				? `S'ᵢⱼ = -∞ if j > i or i-j ≥ ${attrs.sliding_window}`
-				: 'S′ᵢⱼ = -∞ if j > i';
-			details.meta = attrs.sliding_window ? `window = ${attrs.sliding_window}` : 'causal';
-			break;
-		case 'softmax':
-			details.description = 'Exponentiates each row of attention scores and normalizes by the row sum, producing attention weights that sum to 1.';
-			details.formula = 'A = exp(S - max(S)) / Σ exp(S - max(S))';
-			break;
-		case 'weighted_values':
-			details.description = 'Uses the attention weights to mix value vectors. Each output token is a weighted average of the values it is allowed to attend to.';
-			details.formula = 'O_h = A_h @ V_h';
-			break;
-		case 'concat_heads':
-			details.description = 'Concatenates the independently computed head outputs back into one vector per token.';
-			details.formula = 'O = concat(O_1, …, O_H)';
-			break;
-		case 'residual_add':
-			details.description = 'Adds an operation output back into the residual stream. This shortcut carries information across layers and stabilizes gradients.';
-			details.formula = 'x′ = x + f(x)';
-			break;
-		case 'gelu':
-			details.description = 'Applies the GELU activation to each MLP channel. Positive values pass through; values near zero are smoothly suppressed.';
-			details.formula = '0.5x(1 + tanh(√(2/π)(x + 0.044715x³)))';
-			details.meta = attrs.approximation ? `approximation = ${attrs.approximation}` : '';
-			break;
-		case 'multiply':
-			details.description = 'Multiplies the GELU(gate) tensor by the up-projection tensor elementwise. This is the GeGLU gating operation.';
-			details.formula = 'y = GELU(gate) ⊙ up';
-			break;
-		case 'rope':
-			details.description = 'Rotates query/key channels by angles determined by token position, injecting relative position information.';
-			details.formula = 'q, k = rotate(q, k; position)';
-			details.meta = attrs.theta ? `θ = ${Number(attrs.theta).toLocaleString()}` : '';
-			break;
-		case 'per_layer_embedding':
-			details.description = 'Injects a layer-specific embedding into the residual stream. Gemma 4 uses a gated per-layer embedding (PLE) for each decoder layer.';
-			details.formula = 'x′ = x + W_out (gate ⊙ PLE)';
-			details.meta = attrs.per_layer_dim ? `PLE dim = ${attrs.per_layer_dim}` : '';
-			break;
-		case 'softcap':
-			details.description = 'Squashes the logits with tanh so extremely large logits cannot dominate the output distribution.';
-			details.formula = `logits = tanh(logits / ${attrs.softcap || 30}) × ${attrs.softcap || 30}`;
-			details.meta = attrs.softcap ? `cap = ${attrs.softcap}` : '';
-			break;
-		case 'argmax':
-			details.description = 'Chooses the token with the highest probability.';
-			details.formula = 'token = argmax(probabilities)';
-			break;
-		case 'expand_copies':
-			details.description = 'Expands the embedding into multiple residual-stream copies used by Hyper-Connections.';
-			details.formula = `x_hc = repeat(x, ${attrs.copies || 4})`;
-			break;
-		case 'hc_pre':
-			details.description = 'Hyper-Connections collapse several residual copies into one sublayer input using learned, token-dependent mixing coefficients.';
-			details.formula = 'x_sub = Σ pre_mix_h · x_h';
-			details.meta = attrs.copies ? `${attrs.copies} residual copies` : '';
-			break;
-		case 'hc_post':
-			details.description = 'Hyper-Connections expand the sublayer output and mix it back into the residual copies via a learned combination matrix.';
-			details.formula = 'x′_h = post_h · y + Σ comb_hj · x_j';
-			details.meta = attrs.copies ? `${attrs.copies} residual copies` : '';
-			break;
-		case 'compress_pool':
-			details.description = 'Pools consecutive tokens into one compressed KV latent. A learned softmax gate weights the tokens in each group.';
-			details.formula = 'latent = Σ softmax(score) ⊙ kv';
-			details.meta = attrs.compress_ratio ? `compress ratio = ${attrs.compress_ratio}` : '';
-			break;
-		case 'sparse_attention':
-			details.description = 'Attends over the sliding-window KV plus selected compressed KV positions. The indexer chooses which compressed positions each query can see.';
-			details.formula = 'O = softmax(QKᵀ / √d) V';
-			details.meta = attrs.window ? `window ${attrs.window} · top-k ${attrs.index_topk}` : '';
-			break;
-		case 'concat_kv':
-			details.description = 'Concatenates the local sliding-window KV with the compressed KV positions into one attention key/value table.';
-			details.formula = 'KV = concat(KV_window, KV_compressed)';
-			details.meta = attrs.compress_ratio ? `compress ratio = ${attrs.compress_ratio}` : 'window only';
-			break;
-		case 'topk':
-			details.description = 'Keeps the highest-scoring experts or compressed positions for each token.';
-			details.formula = `top-k scores`;
-			details.meta = attrs.top_k || attrs.topk ? `k = ${attrs.top_k || attrs.topk}` : '';
-			break;
-		case 'moe_experts':
-			details.description = 'Routes each token to a small set of expert SwiGLU FFNs. Only the selected experts execute; the rest are skipped.';
-			details.formula = 'y = Σ g_i · Expert_i(x)';
-			details.meta = attrs.experts ? `${attrs.experts} experts · top-${attrs.active}` : '';
-			break;
-		case 'swiglu':
-			details.description = 'The shared-expert SwiGLU: SiLU(gate) multiplied elementwise by the up projection, then projected down.';
-			details.formula = 'y = down(SiLU(gate) ⊙ up)';
-			break;
-		case 'reshape_groups':
-			details.description = 'Splits the concatenated attention output into groups before the grouped low-rank output projection.';
-			details.formula = 'heads → groups × group_input';
-			details.meta = attrs.groups ? `${attrs.groups} groups` : '';
-			break;
-		case 'engram_lookup':
-			details.description = 'Looks up n-gram hash embeddings and gates them against the current residual stream. Engram adds token-history information beyond the attention context.';
-			details.formula = 'v = W_kv · Embed(hash_ids)';
-			details.meta = attrs.max_ngram_size ? `max n-gram = ${attrs.max_ngram_size}` : '';
-			break;
-		case 'engram_add':
-			details.description = 'Adds the gated Engram value into the residual stream. This occurs only at selected layers.';
-			details.formula = 'x′ = x + gate ⊙ v';
-			break;
-		default:
-			details.description = `${label} performs the ${node.op || 'recorded'} operation on the incoming tensor.`;
-			details.formula = attrs.operation || '';
-			break;
-	}
-	const headInfo = tensorInfo && Array.isArray(tensorInfo.shape) ? skeletonHeadInfo(node, tensorInfo.shape) : null;
-	if (headInfo && headInfo.heads > 16) {
-		details.meta = headInfo.grouped
-			? `${headInfo.heads} heads · ${headInfo.slabs} groups of ${headInfo.groupSize}`
-			: `${headInfo.heads} heads · expanded individually`;
-	}
-	return details;
-}
-
-const HEAD_STACK_DEPTH = 4.4;
-const HEAD_OPS = new Set([
-	'reshape_heads', 'repeat_kv', 'qk_dot', 'scale', 'causal_mask',
-	'softmax', 'weighted_values',
-]);
 
 function skeletonHeadInfo(node, shape) {
 	if (!node || !Array.isArray(shape) || shape.length !== 3) return null;
@@ -2342,208 +963,443 @@ function updateHeadToggle(skeleton) {
 	}
 }
 
-function addLayerSchedule(schedule, model = {}) {
-	if (!Array.isArray(schedule) || !schedule.length) return;
-	const colors = SKELETON_COLORS[currentTheme] || SKELETON_COLORS.dark;
-	const scheduleColors = SCHEDULE_COLORS[currentTheme] || SCHEDULE_COLORS.dark;
-	const groupSize = 6;
-	const cardW = 18.0;
-	const cardH = 24.0;
-	const cardGap = 5.0;
-	const miniGap = 0.5;
-	const tileY = 24.0;
-	const groups = [];
-	for (let start = 0; start < schedule.length; start += groupSize) {
-		groups.push(schedule.slice(start, start + groupSize));
+function skeletonShortLabel(node) {
+	const label = String(node.label || node.id).replace(/^Layer \d+ · /, '');
+	const labels = {
+		'Token embedding lookup': 'Token',
+		'Position embedding lookup': 'Pos',
+		'Embedding add': 'Embed +',
+		'LayerNorm 1': 'LN1',
+		'LayerNorm 2': 'LN2',
+		'QKV projection': 'QKV',
+		'Q slice': 'Q',
+		'K slice': 'K',
+		'V slice': 'V',
+		'Q heads': 'Q h',
+		'K heads': 'K h',
+		'V heads': 'V h',
+		'QKᵀ dot products': 'QKᵀ',
+		'Scale 1/√d': 'scale',
+		'Causal mask': 'mask',
+		'Attention softmax': 'softmax',
+		'A · V': 'A·V',
+		'Concat heads': 'concat',
+		'Attention output projection': 'O proj',
+		'Attention residual': 'attn +',
+		'MLP up': 'up',
+		'GELU': 'GELU',
+		'SiLU': 'SiLU',
+		'MLP down': 'down',
+		'MLP residual': 'mlp +',
+		'Final LayerNorm': 'Final LN',
+		'LM head': 'LM head',
+		'Output softmax': 'softmax',
+		'Argmax': 'argmax',
+		'Pre-attn RMSNorm': 'pre-attn',
+		'Pre-attn LayerNorm': 'pre-attn',
+		'Post-attn RMSNorm': 'post-attn',
+		'Pre-FFN RMSNorm': 'pre-ffn',
+		'Pre-FFN LayerNorm': 'pre-ffn',
+		'Post-FFN RMSNorm': 'post-ffn',
+		'Q projection': 'Q proj',
+		'K projection': 'K proj',
+		'V projection': 'V proj',
+		'Q RMSNorm': 'Q norm',
+		'K RMSNorm': 'K norm',
+		'V RMSNorm': 'V norm',
+		'Q RoPE': 'Q rope',
+		'K RoPE': 'K rope',
+		'Repeat K heads': 'K rep',
+		'Repeat V heads': 'V rep',
+		'Attn output': 'O proj',
+		'Gate projection': 'Gate',
+		'Up projection': 'Up',
+		'Down projection': 'Down',
+		'Final RMSNorm': 'Final norm',
+		'Logit softcap': 'Softcap',
+		'PLE inject': 'PLE',
+		'Shared K': 'K cache',
+		'Shared V': 'V cache',
+		'Q down-projection': 'Q down',
+		'Q up-projection': 'Q up',
+		'KV latent projection': 'KV latent',
+		'KV RMSNorm': 'KV norm',
+		'Attention RMSNorm': 'Attn norm',
+		'Output up-projection': 'O up',
+		'Grouped output A': 'O grp A',
+		'Group into 8': 'Group 8',
+		'Flatten groups': 'Flatten',
+		'Shared expert gate': 'Sh gate',
+		'Shared expert up': 'Sh up',
+		'Shared expert down': 'Sh down',
+		'MoE router': 'Router',
+		'sqrtsoftplus + top-6': 'Top-6',
+		'384 routed experts · top-6': 'Experts',
+		'Routed + shared expert': 'MoE +',
+		'FFN RMSNorm': 'FFN norm',
+		'Window + compressed KV': 'Win+Comp KV',
+		'Compressed K RoPE': 'Comp RoPE',
+		'Compressed RMSNorm': 'Comp norm',
+		'Compressor value': 'Comp V',
+		'Compressor gate': 'Comp gate',
+		'Softmax pool': 'Pool',
+		'Shared compressed KV': 'Shared KV',
+		'Shared index top-k': 'Shared top-k',
+		'Index Q heads': 'Idx Q',
+		'Index K RMSNorm': 'Idx K norm',
+		'Index QKᵀ': 'Idx QKᵀ',
+		'Index top-k': 'Idx top-k',
+		'Sparse attention QKᵀ': 'Sparse QKᵀ',
+		'Output RoPE inverse': 'RoPE⁻¹',
+		'Window K RoPE': 'Win RoPE',
+		'Q RoPE (64 dims)': 'Q RoPE',
+		'Engram n-gram lookup': 'Engram',
+		'Engram gate + add': 'Engram +',
+		'SiLU(gate) × up': 'SwiGLU',
+		'Patch embed': 'Patch',
+		'Patch embedding': 'Patch',
+		'Vision patch embedding': 'Patch',
+		'2D spatial pool': 'Pool 2D',
+		'2D spatial pooling': 'Pool 2D',
+		'Vision RMSNorm': 'Vis norm',
+		'Vision projector': 'Vis proj',
+		'Vision multimodal projector': 'Vis proj',
+		'ViT pre-attn norm': 'Pre-attn',
+		'ViT Q projection': 'Q proj',
+		'ViT K projection': 'K proj',
+		'ViT V projection': 'V proj',
+		'ViT Q heads': 'Q h',
+		'ViT K heads': 'K h',
+		'ViT V heads': 'V h',
+		'ViT QKᵀ': 'QKᵀ',
+		'ViT softmax': 'softmax',
+		'ViT A · V': 'A·V',
+		'ViT attn output': 'O proj',
+		'ViT attn residual': 'attn +',
+		'ViT pre-MLP norm': 'Pre-MLP',
+		'ViT MLP up': 'MLP up',
+		'ViT MLP down': 'MLP down',
+		'ViT MLP residual': 'mlp +',
+		'Conv2D subsample 1': 'Conv2D 1',
+		'Conv2D subsample 2': 'Conv2D 2',
+		'Flatten freq×ch': 'Flatten',
+		'Audio input proj': 'In proj',
+		'Conformer attn norm': 'Attn norm',
+		'Audio Q proj': 'Q proj',
+		'Audio K proj': 'K proj',
+		'Audio V proj': 'V proj',
+		'Audio Q heads': 'Q h',
+		'Audio K heads': 'K h',
+		'Audio V heads': 'V h',
+		'Audio QKᵀ': 'QKᵀ',
+		'Audio softmax': 'softmax',
+		'Audio A · V': 'A·V',
+		'Audio attn output': 'O proj',
+		'Audio attn residual': 'attn +',
+		'Conformer conv norm': 'Conv norm',
+		'Depthwise Conv1D': 'DW Conv',
+		'Pointwise Conv1D': 'PW Conv',
+		'Conv residual': 'conv +',
+		'Conformer FFN norm': 'FFN norm',
+		'Conformer FFN up': 'FFN up',
+		'Conformer FFN down': 'FFN down',
+		'Conformer FFN residual': 'ffn +',
+		'Audio projector': 'Aud proj',
+		'Audio multimodal projector': 'Aud proj',
+		'Modality merge': 'Merge',
+		'Multimodal merge': 'Merge',
+		'Pre-SSM RMSNorm': 'Pre-SSM',
+		'SSM in projection': 'In proj',
+		'Z gate slice': 'Z',
+		'X/B/C slice': 'XBC',
+		'Δt slice': 'Δt',
+		'Causal Conv1D': 'Conv1D',
+		'X slice': 'X',
+		'B slice': 'B',
+		'C slice': 'C',
+		'SSD selective scan': 'SSD scan',
+		'Selective SSM scan': 'SSM scan',
+		'Gate SiLU': 'Z SiLU',
+		'Gated Y × Z': 'Y × Z',
+		'Gated RMSNorm': 'Gate norm',
+		'SSM out projection': 'Out proj',
+		'SSM residual': 'ssm +',
+		'Input projection': 'In proj',
+		'Output projection': 'Out proj',
+		'Cross-attention': 'Cross-Attn',
+	};
+	if (labels[label]) return labels[label];
+	if (/residual in$/i.test(label)) return 'Residual in';
+	return label;
+}
+
+function semanticBranchLane(node) {
+	const id = String(node.id || '').toLowerCase();
+	const section = String(node.section || '').toLowerCase();
+
+	// Deep front auxiliary branches (Indexer, Engram lookup, PLE, Position embed)
+	if (/(^|[._])(index|idx)_|index_wq|index_wk|index_score|index_topk|engram_lookup|(^|[._])ple_|position_lookup/.test(id)) {
+		return -2;
 	}
-	const totalWidth = groups.length * cardW + (groups.length - 1) * cardGap;
-	let cursor = -totalWidth / 2;
-	const cardCenters = [];
-	for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-		const group = groups[groupIndex];
-		const left = cursor;
-		const center = left + cardW / 2;
-		cardCenters.push(center);
-		const card = new THREE.Mesh(
-			new THREE.BoxGeometry(cardW, cardH, 0.55),
-			new THREE.MeshStandardMaterial({
-				color: currentTheme === 'dark' ? 0x202a38 : 0xdde4ef,
-				roughness: 0.8,
-				metalness: 0.02,
-				emissive: new THREE.Color(0x000000),
-				emissiveIntensity: 0,
-			})
-		);
-		card.position.set(center, tileY, -0.35);
-		modelGroup.add(card);
-		const miniW = (cardW - miniGap * (group.length - 1)) / group.length;
-		const miniH = cardH - 4.0;
-		for (let index = 0; index < group.length; index++) {
-			const item = group[index];
-			const layerIndex = item.layer;
-			const x = left + miniW / 2 + index * (miniW + miniGap);
-			const family = scheduleColors[item.attention] || scheduleColors.sliding;
-			const shared = item.kv === 'shared';
-			const color = shared ? family.shared : family.producer;
-			const tile = new THREE.Mesh(
-				new THREE.BoxGeometry(miniW, miniH, 0.75),
-				new THREE.MeshStandardMaterial({
-					color,
-					roughness: 0.66,
-					metalness: 0.03,
-					emissive: new THREE.Color(0x9aa9c0),
-					emissiveIntensity: 0,
-				})
-			);
-			tile.position.set(x, tileY, 0);
-			modelGroup.add(tile);
-			flowLayerTiles.set(item.layer, {
-				material: tile.material,
-				baseColor: tile.material.color.getHex(),
-			});
-			const letter = item.attention === 'full' ? 'F' : item.attention === 'compressed' ? 'C' : 'S';
-			addLabel(letter, x, tileY, 1.05, {
-				section: true,
-				centerX: 0.5,
-				centerY: 0.5,
-			});
-			if (item.engram) {
-				const outline = new THREE.LineSegments(
-					new THREE.EdgesGeometry(new THREE.BoxGeometry(miniW + 0.08, miniH + 0.08, 0.82)),
-					new THREE.LineBasicMaterial({ color: scheduleColors.engram, transparent: true, opacity: 0.95 })
-				);
-				outline.position.set(x, tileY, 0);
-				modelGroup.add(outline);
-			}
-		}
-		cursor += cardW + cardGap;
+	// Outer back branches: Shared expert, Compressor, V path, SSM Δt / C
+	if (/shared_gate|shared_up|shared_act|shared_down|wkv_c|wgate_c|compress_pool|compress_norm|compressed_rope|compressed_read/.test(id)) {
+		return 2;
 	}
-	for (let index = 0; index < cardCenters.length - 1; index++) {
-		const from = cardCenters[index] + cardW / 2;
-		const to = cardCenters[index + 1] - cardW / 2;
-		addArrow([from, tileY, 0.7], [to, tileY, 0.7], COLORS.flow, 0.65, 0.18, 0.95, 0.32);
+	if (/(^|[._])(v_(proj|slice|reshape|norm|repeat)|shared_v|\bwv\b|dt_slice|dt_proj|c_slice|c_proj)/.test(id)) {
+		return 2;
 	}
-	addLabel('Embedding', -totalWidth / 2 - 14.0, tileY, 0.9, {
-		section: true,
-		centerX: 0.5,
-		centerY: 0.5,
-	});
-	addArrow(
-		[-totalWidth / 2 - 9.4, tileY, 1.2],
-		[-totalWidth / 2 - 0.8, tileY, 1.2],
-		COLORS.flow,
-		0.72,
-		0.16,
-		0.8,
-		0.24
-	);
-	addLabel('Output', totalWidth / 2 + 14.0, tileY, 0.9, {
-		section: true,
-		centerX: 0.5,
-		centerY: 0.5,
-	});
-	addArrow(
-		[totalWidth / 2 + 0.8, tileY, 1.2],
-		[totalWidth / 2 + 9.4, tileY, 1.2],
-		COLORS.flow,
-		0.72,
-		0.16,
-		0.8,
-		0.24
-	);
-	addLayerDescription(
-		model.layer_map_title || `${schedule.length}-layer forward order`,
-		model.layer_map_subtitle || 'Attention schedule',
-		0,
-		tileY + cardH / 2 + 1.6,
-		1.35
-	);
+	// Inner front branches: Q path, MLP gate, MoE router/experts, SSM Z-gate
+	if (/(^|[._])(q_proj|q_slice|q_reshape|q_norm|q_rope|wq_a|wq_b|\bwq\b)/.test(id)) {
+		return -1;
+	}
+	if (/(^|[._])(gate_proj|moe_gate|route|experts|z_gate|z_proj|z_slice|z_silu|gate_silu)/.test(id) || (section === 'mlp' && /(^|[._])gate/.test(id))) {
+		return -1;
+	}
+	// Inner back branches: K / KV latent path, MLP up, SSM B
+	if (/(^|[._])(k_proj|k_slice|k_reshape|k_norm|k_rope|k_repeat|wkv|kv_norm|window_rope|shared_k|kv_concat|\bwk\b)/.test(id)) {
+		return 1;
+	}
+	if (/(^|[._])(up_proj|b_proj|bc_proj|b_slice)/.test(id) || (section === 'mlp' && /(^|[._])up/.test(id))) {
+		return 1;
+	}
+	// Central architectural spine
+	return 0;
+}
+
+/* --- Main Skeleton 3D Scene Builder ------------------------------ */
+
+function resolveTemplateLayerForEntry(skeleton, entry) {
+	if (!skeleton || !entry) return 0;
+	const details = (skeleton.model && skeleton.model.layer_details) || {};
+	const entries = Object.entries(details);
+	if (!entries.length) return Number.isFinite(entry.layer) ? entry.layer : 0;
+	const sig = (e) => `${e.attention || ''}|${e.kv || 'none'}|${Boolean(e.engram)}`;
+	const targetSig = sig(entry);
+	for (const [l, d] of entries) {
+		if (sig(d) === targetSig) return Number(l);
+	}
+	const byAttn = entries.find(([, d]) => d.attention === entry.attention);
+	return byAttn ? Number(byAttn[0]) : Number(entries[0][0]);
+}
+
+function focusColumnForLayerEntry(entry) {
+	if (!entry || !currentSkeleton) return;
+	highlightFlowLayer(entry.layer);
+	const tplLayer = resolveTemplateLayerForEntry(currentSkeleton, entry);
+	const col = activeColumnsMap.get(`layer:${tplLayer}`) || activeColumnsMap.get(`layer:${entry.layer}`);
+	if (col && Number.isFinite(col.centerX)) {
+		const dx = col.centerX - controls.target.x;
+		controls.target.x = col.centerX;
+		camera.position.x += dx;
+		controls.update();
+	}
+	const attnLabel = entry.attention || 'layer';
+	const kvTag = entry.kv && entry.kv !== 'none' ? ` · ${entry.kv === 'shared' ? 'shared KV' : 'KV source'}` : '';
+	const colLabel = col ? col.label.replace(/\n/g, ' ') : `Layer ${tplLayer + 1}`;
+	setFlowStatus(`Layer ${entry.layer + 1} · ${attnLabel}${kvTag} → ${colLabel}`);
+}
+
+function clearScene() {
+	hideTooltip();
+	closeInspector();
+	stopFlowTimer();
+	clearFlowPulses();
+	clearLayerMapHighlight();
+	flowEdgeVisuals.clear();
+	edgeVisualsByNode.clear();
+	flowHighlightedLayer = null;
+	lastLabelPass = 0;
+	flowNodeItems = new Map();
+	flowSteps = [];
+	flowIncoming = new Map();
+	flowLayerCount = 0;
+	flowActiveItems = [];
+	scene.remove(modelGroup);
+	modelGroup = new THREE.Group();
+	scene.add(modelGroup);
+	blockMeshes.length = 0;
+	sectionLines.length = 0;
+	managedLabels = [];
+	activeColumnsMap = new Map();
+	labelRenderer.domElement.replaceChildren();
+	hovered = null;
+	inspectedMesh = null;
+	isDragging = false;
+}
+
+function finalizeBuild() {
+	hasInteracted = false;
+	isDragging = false;
+	currentLabelScale = 1;
+	stage.style.setProperty('--label-scale', '1');
+	showModelCard();
+	resize();
+}
+
+function isResidualSkipTarget(node) {
+	if (!node) return false;
+	return node.op === 'residual_add' || node.op === 'hc_post' || node.op === 'engram_add';
 }
 
 function renderSkeleton(skeleton) {
 	currentSkeleton = skeleton;
-	currentView = 'skeleton';
 	clearScene();
+	syncLightingForTheme();
 	stage.classList.add('llm-skeleton-mode');
 	stage.classList.toggle('llm-3d-mode', branchView3D);
 	document.body.classList.add('llm-skeleton-active');
-	const weightAccent = currentTheme === 'dark' ? 0xfbbf24 : 0xb45309;
+
+	const pal = palette();
 	const nodes = skeleton.graph.nodes;
-	const nodeById = new Map(nodes.map((node) => [node.id, node]));
+	const edges = skeleton.graph.edges;
+	const nodeById = new Map(nodes.map((n) => [n.id, n]));
 	const producerByTensor = new Map();
 	for (const node of nodes) producerByTensor.set(node.output, node.id);
+
 	const config = (skeleton.model && skeleton.model.config) || {};
 	const totalLayers = Number(config.num_hidden_layers || config.n_layer) || 1;
 	const layerLabels = (skeleton.model && skeleton.model.layer_labels) || {};
-	const presentLayers = [...new Set(
+
+	// Update optional legend items to match sections actually present in this skeleton
+	const presentSections = new Set(nodes.map((n) => n.section));
+	document.querySelectorAll('.llm-legend [data-legend-section]').forEach((el) => {
+		const sec = el.getAttribute('data-legend-section');
+		el.hidden = !presentSections.has(sec);
+	});
+
+	const presentDecoderLayers = [...new Set(
 		nodes
-			.filter((node) => node.layer >= 0 && (node.section === 'attention' || node.section === 'mlp'))
-			.map((node) => node.layer)
+			.filter((n) => n.layer >= 0 && (n.section === 'attention' || n.section === 'mlp' || n.section === 'ssm'))
+			.map((n) => n.layer)
 	)].sort((a, b) => a - b);
+
+	const presentEncoderLayers = [...new Set(
+		nodes
+			.filter((n) => n.layer >= 0 && n.section === 'encoder')
+			.map((n) => n.layer)
+	)].sort((a, b) => a - b);
+
+	const presentVisionLayers = !presentDecoderLayers.length
+		? [...new Set(nodes.filter((n) => n.layer >= 0 && n.section === 'vision').map((n) => n.layer))].sort((a, b) => a - b)
+		: [];
+	const presentAudioLayers = !presentDecoderLayers.length
+		? [...new Set(nodes.filter((n) => n.layer >= 0 && n.section === 'audio').map((n) => n.layer))].sort((a, b) => a - b)
+		: [];
+
+	const presentLayers = presentDecoderLayers.length
+		? presentDecoderLayers
+		: (presentEncoderLayers.length
+			? presentEncoderLayers
+			: (presentVisionLayers.length ? presentVisionLayers : presentAudioLayers));
+
 	const columnKeyFor = (node) => {
-		if (node.section === 'embedding') return 'embedding';
+		if (node.section === 'vision') {
+			if (!presentDecoderLayers.length && node.layer >= 0) return `layer:${node.layer}`;
+			return 'vision';
+		}
+		if (node.section === 'audio') {
+			if (!presentDecoderLayers.length && node.layer >= 0) return `layer:${node.layer}`;
+			return 'audio';
+		}
+		if (node.section === 'embedding' && node.layer < 0) return 'embedding';
 		if (node.section === 'output') return 'output';
-		return `layer:${node.layer}`;
+		if (node.section === 'encoder' && node.layer >= 0) {
+			return presentDecoderLayers.length ? `encoder:${node.layer}` : `layer:${node.layer}`;
+		}
+		if (node.section === 'encoder') return 'encoder';
+		if (node.layer >= 0) return `layer:${node.layer}`;
+		return 'embedding';
 	};
-	const branchFor = (node) => {
-		const id = String(node.id || '').toLowerCase();
-		if (node.section === 'mlp') return 'mlp';
-		if (node.section === 'output' || node.section === 'embedding') return 'residual';
-		if (/\.wq|\.q_|q_norm|q_rope|q_reshape|index_q/.test(id)) return 'q';
-		if (/wkv|kv_|window_|\.k_|k_norm|k_reshape|k_repeat|compressed|ckv|cscore|index_k|compress/.test(id)) return 'k';
-		if (/\.v_|v_norm|v_read|v_reshape|v_repeat/.test(id)) return 'v';
-		if (/qk|score|softmax|weighted|concat|o_|attn_out|sparse_attn|attn_residual|ple|post_attn/.test(id)) return 'attention';
-		return 'residual';
-	};
-	const branchZ = { q: -14, k: -8, v: -2, attention: 4, mlp: 10, residual: 0 };
-	const columnOrder = [
-		{ key: 'embedding', label: 'Embedding' },
-		...presentLayers.map((index) => ({
+
+	const candidateOrder = [];
+	if (nodes.some((n) => columnKeyFor(n) === 'vision')) {
+		candidateOrder.push({ key: 'vision', label: 'Vision\nEncoder' });
+	}
+	if (nodes.some((n) => columnKeyFor(n) === 'audio')) {
+		candidateOrder.push({ key: 'audio', label: 'Audio\nEncoder' });
+	}
+	if (nodes.some((n) => columnKeyFor(n) === 'embedding')) {
+		candidateOrder.push({ key: 'embedding', label: 'Embedding' });
+	}
+	if (nodes.some((n) => columnKeyFor(n) === 'encoder')) {
+		candidateOrder.push({ key: 'encoder', label: 'Encoder' });
+	}
+	if (presentDecoderLayers.length && presentEncoderLayers.length) {
+		for (const index of presentEncoderLayers) {
+			candidateOrder.push({
+				key: `encoder:${index}`,
+				label: layerLabels[`encoder:${index}`] || `Encoder ${index + 1}`,
+			});
+		}
+	}
+	for (const index of presentLayers) {
+		candidateOrder.push({
 			key: `layer:${index}`,
 			label: layerLabels[String(index)] || layerLabels[`layer:${index}`] || `Layer ${index + 1}`,
-		})),
-		{ key: 'output', label: 'Output' },
-	];
+		});
+	}
+	if (nodes.some((n) => columnKeyFor(n) === 'output')) {
+		candidateOrder.push({ key: 'output', label: 'Output' });
+	}
+
 	const columns = new Map();
-	for (const meta of columnOrder) columns.set(meta.key, { ...meta, nodes: [], items: [] });
+	for (const meta of candidateOrder) columns.set(meta.key, { ...meta, nodes: [], items: [] });
 	for (const node of nodes) {
 		const key = columnKeyFor(node);
-		if (!columns.has(key)) columns.set(key, { key, label: key, nodes: [], items: [] });
+		if (!columns.has(key)) {
+			candidateOrder.push({ key, label: key });
+			columns.set(key, { key, label: key, nodes: [], items: [] });
+		}
 		columns.get(key).nodes.push(node);
 	}
+	const columnOrder = candidateOrder.filter((meta) => (columns.get(meta.key)?.nodes.length || 0) > 0);
+	const columnIndexMap = new Map(columnOrder.map((meta, idx) => [meta.key, idx]));
 
 	const nodeItems = new Map();
 	const weightItems = new Map();
-	const columnGap = branchView3D ? 12 : 18;
-	const rankGap = branchView3D ? 9.0 : 6.0;
-	const labelSpace = 2.2;
-	const itemGap = branchView3D ? 2.4 : 4.5;
-	const headerHeight = 4.5;
+	const columnGap = branchView3D ? 42 : 28;
+	const rankGap = branchView3D ? 10.6 : 9.0;
+	const labelSpace = branchView3D ? 3.5 : 3.4;
+	const itemGap = branchView3D ? 3.4 : 7.4;
+	const headerHeight = 5.4;
+
+	// Layout each column via Sugiyama rank + barycenter crossing minimization
 	let totalWidth = 0;
 	for (const meta of columnOrder) {
 		const column = columns.get(meta.key);
 		if (!column) continue;
-		const nodeSet = new Set(column.nodes.map((node) => node.id));
+		const nodeSet = new Set(column.nodes.map((n) => n.id));
 		const localRank = new Map();
-		for (const node of column.nodes) {
-			let rank = 0;
-			for (const input of node.inputs) {
-				const producer = producerByTensor.get(input);
-				if (producer && nodeSet.has(producer) && localRank.has(producer)) {
-					rank = Math.max(rank, localRank.get(producer) + 1);
+		// Multi-pass longest-path ranking (handles any node order cleanly)
+		for (const node of column.nodes) localRank.set(node.id, 0);
+		for (let pass = 0; pass < column.nodes.length; pass++) {
+			let changed = false;
+			for (const node of column.nodes) {
+				let r = localRank.get(node.id);
+				for (const inp of node.inputs || []) {
+					const prod = producerByTensor.get(inp);
+					if (prod && nodeSet.has(prod)) {
+						const cand = localRank.get(prod) + 1;
+						if (cand > r) {
+							r = cand;
+							changed = true;
+						}
+					}
 				}
+				localRank.set(node.id, r);
 			}
-			localRank.set(node.id, rank);
+			if (!changed) break;
 		}
+
 		const localGroups = new Map();
 		for (const node of column.nodes) {
-			const rank = localRank.get(node.id) || 0;
-			if (!localGroups.has(rank)) localGroups.set(rank, []);
-			localGroups.get(rank).push(node);
+			const r = localRank.get(node.id) || 0;
+			if (!localGroups.has(r)) localGroups.set(r, []);
+			localGroups.get(r).push(node);
 		}
 		const rankNumbers = [...localGroups.keys()].sort((a, b) => a - b);
-		let cursor = headerHeight;
-		// Sugiyama ordering: real nodes plus dummy nodes for long edges.
+
+		// Sugiyama ordering with dummy nodes for long intra-column edges
 		const orderByRank = new Map();
 		const preds = new Map();
 		const succs = new Map();
@@ -2555,53 +1411,52 @@ function renderSkeleton(skeleton) {
 			orderByRank.set(rank, []);
 			for (const node of localGroups.get(rank)) addOrderItem(rank, node.id);
 		}
-		for (const edge of skeleton.graph.edges) {
+		for (const edge of edges) {
 			if (!nodeSet.has(edge.from) || !nodeSet.has(edge.to)) continue;
-			const sourceRank = localRank.get(edge.from);
-			const targetRank = localRank.get(edge.to);
-			if (sourceRank === undefined || targetRank === undefined || targetRank <= sourceRank) continue;
-			if (targetRank - sourceRank === 1) {
+			const sr = localRank.get(edge.from);
+			const tr = localRank.get(edge.to);
+			if (sr === undefined || tr === undefined || tr <= sr) continue;
+			if (tr - sr === 1) {
 				if (!preds.has(edge.to)) preds.set(edge.to, []);
 				if (!succs.has(edge.from)) succs.set(edge.from, []);
 				preds.get(edge.to).push(edge.from);
 				succs.get(edge.from).push(edge.to);
 				continue;
 			}
-			let previous = edge.from;
-			for (let rank = sourceRank + 1; rank < targetRank; rank++) {
-				const dummy = `__dummy__${edge.from}__${edge.to}__${rank}`;
-				addOrderItem(rank, dummy);
+			let prev = edge.from;
+			for (let r = sr + 1; r < tr; r++) {
+				const dummy = `__d__${edge.from}__${edge.to}__${r}`;
+				addOrderItem(r, dummy);
 				if (!preds.has(dummy)) preds.set(dummy, []);
 				if (!succs.has(dummy)) succs.set(dummy, []);
-				preds.get(dummy).push(previous);
-				if (!succs.has(previous)) succs.set(previous, []);
-				succs.get(previous).push(dummy);
-				previous = dummy;
+				preds.get(dummy).push(prev);
+				if (!succs.has(prev)) succs.set(prev, []);
+				succs.get(prev).push(dummy);
+				prev = dummy;
 			}
 			if (!preds.has(edge.to)) preds.set(edge.to, []);
-			if (!succs.has(previous)) succs.set(previous, []);
-			preds.get(edge.to).push(previous);
-			succs.get(previous).push(edge.to);
+			if (!succs.has(prev)) succs.set(prev, []);
+			preds.get(edge.to).push(prev);
+			succs.get(prev).push(edge.to);
 		}
-		const positionOf = (rank, id) => {
-			const index = (orderByRank.get(rank) || []).indexOf(id);
-			return index < 0 ? null : index;
+		const posOf = (rank, id) => {
+			const idx = (orderByRank.get(rank) || []).indexOf(id);
+			return idx < 0 ? null : idx;
 		};
 		for (let sweep = 0; sweep < 6; sweep++) {
 			const down = sweep % 2 === 0;
-			const ranks = down ? [...rankNumbers].slice(1) : [...rankNumbers].reverse().slice(0, -1);
-			for (const rank of ranks) {
-				const previousRank = down ? rank - 1 : rank + 1;
-				const neighbors = down ? preds : succs;
+			const rList = down ? [...rankNumbers].slice(1) : [...rankNumbers].reverse().slice(0, -1);
+			for (const rank of rList) {
+				const prevRank = down ? rank - 1 : rank + 1;
+				const nb = down ? preds : succs;
 				const order = orderByRank.get(rank) || [];
 				order.sort((a, b) => {
 					const bary = (id) => {
-						const values = (neighbors.get(id) || [])
-							.map((neighbor) => positionOf(previousRank, neighbor))
-							.filter((value) => value !== null);
-						return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+						const vals = (nb.get(id) || []).map((n) => posOf(prevRank, n)).filter((v) => v !== null);
+						return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
 					};
-					const av = bary(a), bv = bary(b);
+					const av = bary(a);
+					const bv = bary(b);
 					if (av === null && bv === null) return 0;
 					if (av === null) return 1;
 					if (bv === null) return -1;
@@ -2614,6 +1469,7 @@ function renderSkeleton(skeleton) {
 			ids.forEach((id, index) => orderIndex.set(id, { rank, index }));
 		}
 
+		let cursor = headerHeight;
 		for (const rank of rankNumbers) {
 			const groupNodes = localGroups.get(rank);
 			groupNodes.sort((a, b) => (orderIndex.get(a.id)?.index ?? 0) - (orderIndex.get(b.id)?.index ?? 0));
@@ -2634,11 +1490,10 @@ function renderSkeleton(skeleton) {
 					name: node.label,
 					w: size.w,
 					h: size.h,
-					slotW: Math.max(size.w, Math.min(28, shortLabel.length * 2.0 + 1)),
+					slotW: Math.max(size.w, Math.min(28, shortLabel.length * 1.85 + 2.8)),
 					kindClass: 'processed',
 					columnKey: meta.key,
 					rank,
-					branch: branchFor(node),
 				};
 				const weightId = node.attrs && node.attrs.weight;
 				if (weightId && skeleton.tensors[weightId]) {
@@ -2651,13 +1506,13 @@ function renderSkeleton(skeleton) {
 						tensorInfo: weightInfo,
 						label: 'W',
 						name: `${node.label} weight`,
-						w: Math.max(3.5, weightSize.w * 0.82),
-						h: Math.max(2.1, weightSize.h * 0.82),
-						slotW: Math.max(3.5, weightSize.w * 0.82),
+						w: Math.max(3.2, weightSize.w * 0.78),
+						h: Math.max(2.0, weightSize.h * 0.78),
+						slotW: Math.max(4.4, weightSize.w * 0.78 + 1.2),
 						kindClass: 'weight',
 						columnKey: meta.key,
 						rank,
-						};
+					};
 					groupItems.push(weight);
 					weightItems.set(node.id, weight);
 				}
@@ -2676,207 +1531,685 @@ function renderSkeleton(skeleton) {
 				itemX += slotW + itemGap;
 			}
 			if (branchView3D) {
+				const LANE_Z_STEP = 9.6;
+				const LANE_X_STEP = 1.8;
+				const MIN_Z_SEP = 7.8;
 				const mainNodes = groupItems.filter((item) => item.kind === 'node');
-				mainNodes.forEach((item, index) => {
-					const offset = index - (mainNodes.length - 1) / 2;
-					item.z = offset * 10.0;
-					item.relX = 0;
-				});
+
+				// Assign semantic Z-lanes so parallel streams form clean, persistent 3D planes
+				const byLane = new Map();
+				for (const item of mainNodes) {
+					const lane = semanticBranchLane(item.node);
+					item.branchLane = lane;
+					if (!byLane.has(lane)) byLane.set(lane, []);
+					byLane.get(lane).push(item);
+				}
+				for (const [baseLane, bucket] of byLane.entries()) {
+					const count = bucket.length;
+					bucket.forEach((item, idx) => {
+						const spread = count > 1 ? (idx - (count - 1) / 2) * 0.82 : 0;
+						item._lanePos = baseLane + spread;
+					});
+				}
+				// Guarantee non-overlapping Z separation within the rank
+				mainNodes.sort((a, b) => (a._lanePos - b._lanePos) || ((orderIndex.get(a.node.id)?.index ?? 0) - (orderIndex.get(b.node.id)?.index ?? 0)));
+				for (const item of mainNodes) {
+					item.z = item._lanePos * LANE_Z_STEP;
+				}
+				for (let i = 1; i < mainNodes.length; i++) {
+					const minZ = mainNodes[i - 1].z + MIN_Z_SEP;
+					if (mainNodes[i].z < minZ) mainNodes[i].z = minZ;
+				}
+				// Re-center only if pushed asymmetrically while preserving lane 0 anchor when single-node rank
+				if (mainNodes.length > 1) {
+					const avgRaw = mainNodes.reduce((s, it) => s + it._lanePos * LANE_Z_STEP, 0) / mainNodes.length;
+					const avgNow = mainNodes.reduce((s, it) => s + it.z, 0) / mainNodes.length;
+					const shiftZ = avgNow - avgRaw;
+					if (Math.abs(shiftZ) > 0.01) {
+						for (const item of mainNodes) item.z -= shiftZ;
+					}
+				}
+				// Apply gentle X stagger reinforcing camera projection (from +X,+Z, -Z shifts right and +Z shifts left)
+				for (const item of mainNodes) {
+					item.relX = -(item.z / LANE_Z_STEP) * LANE_X_STEP;
+				}
+				// Place each weight cleanly beside its target op in the exact same depth plane
 				for (const item of groupItems) {
 					if (item.kind !== 'weight') continue;
-					const main = mainNodes.find((node) => node.node.id === item.node.id);
-					item.z = (main ? main.z : 0) - 4.0;
-					item.relX = (main ? main.relX : 0) - 6.0;
+					const main = mainNodes.find((n) => n.node.id === item.node.id);
+					if (main) {
+						item.z = main.z;
+						item.relX = main.relX - (main.w / 2 + item.w / 2 + 2.4);
+					}
 				}
 			}
 			column.items.push(...groupItems);
-			column.width = branchView3D ? 26 : Math.max(column.width || 0, groupWidth);
+			column.width = Math.max(column.width || 0, groupWidth);
 			cursor += labelSpace + maxH + rankGap;
+		}
+		if (branchView3D && column.items.length) {
+			let minRelX = Infinity;
+			let maxRelX = -Infinity;
+			for (const item of column.items) {
+				minRelX = Math.min(minRelX, item.relX - item.w / 2);
+				maxRelX = Math.max(maxRelX, item.relX + item.w / 2);
+			}
+			const midRelX = (minRelX + maxRelX) / 2;
+			for (const item of column.items) item.relX -= midRelX;
+			column.width = Math.max(22, (maxRelX - minRelX) + 5.0);
+
+			// Compute exact projected screen-X footprint for the 3D camera yaw (0.70, 0.30, 1.56) -> cos=0.912, sin=0.410
+			let minProjX = Infinity;
+			let maxProjX = -Infinity;
+			for (const item of column.items) {
+				const halfD = item.headInfo ? headStackDepth(item) / 2 : 0.6;
+				const z = item.z || 0;
+				const pLeft = (item.relX - item.w / 2) * 0.912 - (z + halfD) * 0.410;
+				const pRight = (item.relX + item.w / 2) * 0.912 - (z - halfD) * 0.410;
+				minProjX = Math.min(minProjX, pLeft);
+				maxProjX = Math.max(maxProjX, pRight);
+			}
+			column.minProjX = minProjX;
+			column.maxProjX = maxProjX;
 		}
 		column.height = cursor;
 		totalWidth += column.width || 0;
 	}
-	totalWidth += columnGap * Math.max(0, columnOrder.length - 1);
+
+	// Compute per-gap spacing (in 3D branches mode, guarantee clear horizontal separation between projected Z-stacks)
+	const gapAfter = [];
+	let totalGaps = 0;
+	for (let i = 0; i < columnOrder.length - 1; i++) {
+		let gap = columnGap;
+		if (branchView3D) {
+			const cA = columns.get(columnOrder[i].key);
+			const cB = columns.get(columnOrder[i + 1].key);
+			if (cA && cB && Number.isFinite(cA.maxProjX) && Number.isFinite(cB.minProjX)) {
+				const neededCenterDelta = (cA.maxProjX - cB.minProjX + 20.0) / 0.912;
+				const neededGap = neededCenterDelta - ((cA.width || 0) + (cB.width || 0)) / 2;
+				gap = Math.max(columnGap, neededGap);
+			}
+		}
+		gapAfter.push(gap);
+		totalGaps += gap;
+	}
+
+	totalWidth += totalGaps;
 	let columnX = -totalWidth / 2;
-	for (const meta of columnOrder) {
+	for (let i = 0; i < columnOrder.length; i++) {
+		const meta = columnOrder[i];
 		const column = columns.get(meta.key);
 		if (!column) continue;
 		column.centerX = columnX + (column.width || 0) / 2;
 		column.left = columnX;
 		column.right = columnX + (column.width || 0);
 		for (const item of column.items) item.x = column.centerX + item.relX;
-		columnX += (column.width || 0) + columnGap;
+		columnX += (column.width || 0) + (gapAfter[i] || 0);
 	}
 
-
+	// Build 3D meshes for all nodes & weight blocks
 	for (const item of [...nodeItems.values(), ...weightItems.values()]) {
-		const sectionColor = item.kind === 'weight'
-			? (SKELETON_WEIGHT_COLORS[currentTheme] || SKELETON_WEIGHT_COLORS.dark)
-			: ((SKELETON_COLORS[currentTheme] || SKELETON_COLORS.dark)[item.node.section] || COLORS.processed);
+		const isWeight = item.kind === 'weight';
+		const section = item.node.section;
+		const fillHex = isWeight ? pal.weight : (pal.section[section] || pal.section.attention);
+		const outlineHex = isWeight ? pal.weightOutline : (pal.outline[section] || pal.line);
+
 		const material = new THREE.MeshStandardMaterial({
-			color: sectionColor,
-			roughness: 0.68,
-			metalness: 0.03,
-			emissive: new THREE.Color(0x9aa9c0),
+			color: fillHex,
+			roughness: currentTheme === 'light' ? 0.56 : 0.62,
+			metalness: 0.04,
+			emissive: new THREE.Color(outlineHex),
 			emissiveIntensity: 0,
 		});
-		const outlineColor = item.kind === 'weight' ? weightAccent : COLORS.line;
+
 		let mesh;
 		if (item.headInfo) {
 			const stackDepth = headStackDepth(item);
 			const step = stackDepth / item.headInfo.slabs;
-			const slabDepth = Math.max(0.055, step * 0.24);
+			const slabDepth = Math.max(0.06, step * 0.28);
 			const geometry = new THREE.BoxGeometry(item.w, item.h, slabDepth);
 			mesh = new THREE.InstancedMesh(geometry, material, item.headInfo.slabs);
 			const dummy = new THREE.Object3D();
-			for (let index = 0; index < item.headInfo.slabs; index++) {
-				dummy.position.set(0, 0, -stackDepth / 2 + (index + 0.5) * step);
+			for (let idx = 0; idx < item.headInfo.slabs; idx++) {
+				dummy.position.set(0, 0, -stackDepth / 2 + (idx + 0.5) * step);
 				dummy.updateMatrix();
-				mesh.setMatrixAt(index, dummy.matrix);
+				mesh.setMatrixAt(idx, dummy.matrix);
 			}
 			mesh.instanceMatrix.needsUpdate = true;
 			const shade = new THREE.Color();
-			for (let index = 0; index < item.headInfo.slabs; index++) {
-				const amount = item.headInfo.slabs === 1 ? 1 : index / (item.headInfo.slabs - 1);
-				shade.setScalar(0.72 + amount * 0.28);
-				mesh.setColorAt(index, shade);
+			for (let idx = 0; idx < item.headInfo.slabs; idx++) {
+				const amt = item.headInfo.slabs === 1 ? 1 : idx / (item.headInfo.slabs - 1);
+				shade.setScalar(currentTheme === 'light' ? (0.86 + amt * 0.14) : (0.76 + amt * 0.24));
+				mesh.setColorAt(idx, shade);
 			}
 			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-			const wireGeometry = new THREE.BoxGeometry(item.w + 0.015, item.h + 0.015, slabDepth + 0.015);
-			const wireMaterial = new THREE.MeshBasicMaterial({
-				color: outlineColor,
+			const wireGeo = new THREE.BoxGeometry(item.w + 0.02, item.h + 0.02, slabDepth + 0.02);
+			const wireMat = new THREE.MeshBasicMaterial({
+				color: outlineHex,
 				wireframe: true,
 				transparent: true,
-				opacity: 0.2,
+				opacity: currentTheme === 'light' ? 0.24 : 0.18,
 				depthWrite: false,
 			});
-			const wire = new THREE.InstancedMesh(wireGeometry, wireMaterial, item.headInfo.slabs);
-			for (let index = 0; index < item.headInfo.slabs; index++) {
-				dummy.position.set(0, 0, -stackDepth / 2 + (index + 0.5) * step);
+			const wire = new THREE.InstancedMesh(wireGeo, wireMat, item.headInfo.slabs);
+			for (let idx = 0; idx < item.headInfo.slabs; idx++) {
+				dummy.position.set(0, 0, -stackDepth / 2 + (idx + 0.5) * step);
 				dummy.updateMatrix();
-				wire.setMatrixAt(index, dummy.matrix);
+				wire.setMatrixAt(idx, dummy.matrix);
 			}
 			wire.instanceMatrix.needsUpdate = true;
 			mesh.add(wire);
 			mesh.computeBoundingSphere();
 		} else {
-			mesh = new THREE.Mesh(new THREE.BoxGeometry(item.w, item.h, 0.8), material);
+			mesh = new THREE.Mesh(new THREE.BoxGeometry(item.w, item.h, 0.85), material);
 		}
 		mesh.position.set(item.x, item.y, item.z || 0);
 		mesh.frustumCulled = false;
-		const outlineDepth = item.headInfo ? headStackDepth(item) + 0.04 : 0.84;
+
+		const outlineDepth = item.headInfo ? headStackDepth(item) + 0.05 : 0.89;
 		const outline = new THREE.LineSegments(
-			new THREE.EdgesGeometry(new THREE.BoxGeometry(item.w + 0.035, item.h + 0.035, outlineDepth)),
+			new THREE.EdgesGeometry(new THREE.BoxGeometry(item.w + 0.04, item.h + 0.04, outlineDepth)),
 			new THREE.LineBasicMaterial({
-				color: outlineColor,
+				color: outlineHex,
 				transparent: true,
-				opacity: item.kind === 'weight' ? 0.95 : (item.headInfo && item.headInfo.heads > 16 ? 0.72 : 0.5),
+				opacity: isWeight ? 0.92 : (currentTheme === 'light' ? 0.78 : 0.62),
 				depthWrite: false,
 			})
 		);
 		outline.renderOrder = 2;
 		mesh.add(outline);
-		const details = skeletonDetails(item.node, item.kind === 'weight', item.tensorInfo);
+
+		const explanation = buildBlockExplanation({
+			node: item.node,
+			isWeight,
+			tensorInfo: item.tensorInfo,
+			skeleton,
+		});
+
 		mesh.userData = {
+			nodeId: item.node.id,
+			isWeight,
 			name: item.name || item.label,
 			kind: item.kindClass,
-			w: item.w,
-			h: item.h,
-			d: 0.8,
 			shape: `[${item.tensorInfo.shape.join(', ')}]`,
-			nodeOp: item.node && item.node.op ? item.node.op : 'parameter',
-			description: details.description,
-			formula: details.formula,
-			meta: details.meta,
+			nodeOp: item.node.op || 'parameter',
+			explanation,
 			baseEmissive: 0,
 			visualMaterial: material,
 			visualMesh: mesh,
 		};
+
 		modelGroup.add(mesh);
 		blockMeshes.push(mesh);
 		item.mesh = mesh;
 		item.visualMaterial = material;
 		item.visualMesh = mesh;
-		item.labelObject = addLabel(item.label, item.x, item.y + item.h / 2 + 0.55, (item.z || 0) + 0.95, {
-			kind: item.kindClass,
-			major: item.kind === 'node' || item.kind === 'weight',
+		if (isWeight) {
+			// Place crisp centered 'W' emblem right on the front face of the weight block (never collides with op labels!)
+			item.labelObject = addLabel(item.label, item.x, item.y, (item.z || 0) + 0.56, {
+				kind: item.kindClass,
+				major: true,
+				weightBadge: true,
+				centerX: 0.5,
+				centerY: 0.5,
+			});
+		} else {
+			const labelZ = (item.z || 0) + (item.headInfo ? headStackDepth(item) / 2 + 0.45 : 0.72);
+			item.labelObject = addLabel(item.label, item.x, item.y + item.h / 2 + 0.75, labelZ, {
+				kind: item.kindClass,
+				major: true,
+			});
+		}
+	}
+
+	// Precompute scene depth extent for back-routed shared KV arcs
+	let minSceneZ = 0;
+	for (const item of [...nodeItems.values(), ...weightItems.values()]) {
+		const halfD = item.headInfo ? headStackDepth(item) / 2 : 0.6;
+		minSceneZ = Math.min(minSceneZ, (item.z || 0) - halfD);
+	}
+	activeColumnsMap = columns;
+
+	// Precompute incoming/outgoing port offsets so multi-input nodes (QKᵀ, A·V, Add) never overlap arrows
+	const incomingByTarget = new Map();
+	const outgoingBySource = new Map();
+	for (const edge of edges) {
+		const src = nodeItems.get(edge.from);
+		const dst = nodeItems.get(edge.to);
+		if (!src || !dst) continue;
+		const sameCol = src.columnKey === dst.columnKey;
+		const rankDiff = dst.rank - src.rank;
+		// Only distribute top/bottom ports for standard intra-column vertical entries/exits
+		if (sameCol && (rankDiff === 1 || (branchView3D && !isResidualSkipTarget(dst.node)))) {
+			if (!incomingByTarget.has(edge.to)) incomingByTarget.set(edge.to, []);
+			incomingByTarget.get(edge.to).push(edge);
+			if (!outgoingBySource.has(edge.from)) outgoingBySource.set(edge.from, []);
+			outgoingBySource.get(edge.from).push(edge);
+		}
+	}
+	for (const list of incomingByTarget.values()) {
+		list.sort((a, b) => {
+			const ia = nodeItems.get(a.from);
+			const ib = nodeItems.get(b.from);
+			return ((ia?.x || 0) - (ib?.x || 0)) || ((ia?.z || 0) - (ib?.z || 0));
+		});
+	}
+	for (const list of outgoingBySource.values()) {
+		list.sort((a, b) => {
+			const ia = nodeItems.get(a.to);
+			const ib = nodeItems.get(b.to);
+			return ((ia?.x || 0) - (ib?.x || 0)) || ((ia?.z || 0) - (ib?.z || 0));
 		});
 	}
 
-	const router = createRouter([...nodeItems.values(), ...weightItems.values()]);
-	for (const edge of skeleton.graph.edges) {
+	function portOffsetX(item, list, edge) {
+		if (!list || list.length <= 1) return 0;
+		const idx = list.indexOf(edge);
+		if (idx < 0) return 0;
+		const span = Math.min(item.w * 0.58, (list.length - 1) * 1.45);
+		return -span / 2 + (idx / (list.length - 1)) * span;
+	}
+
+	// Gutter & bus lane trackers
+	const leftGutterLane = new Map();
+	const rightGutterLane = new Map();
+	const rankElbowLane = new Map();
+	const gapBridgeLane = new Map();
+	let sharedKvLane = 0;
+	let underBusLane = 0;
+
+	const nextLane = (map, key) => {
+		const val = map.get(key) || 0;
+		map.set(key, val + 1);
+		return val;
+	};
+
+	// Route EVERY edge cleanly based on topology and semantic kind
+	for (const edge of edges) {
 		const source = nodeItems.get(edge.from);
 		const target = nodeItems.get(edge.to);
 		if (!source || !target) continue;
+
+		const kind = edge.kind || 'data';
 		const flowKey = `${edge.from}->${edge.to}:${edge.tensor}`;
-		const rankDiff = Math.abs((target.rank || 0) - (source.rank || 0));
-		const route = branchView3D ? null : (rankDiff > 1 ? router.route(source, target) : null);
-		addSkeletonEdge(source, target, false, flowKey, route);
+		const srcCol = columns.get(source.columnKey);
+		const dstCol = columns.get(target.columnKey);
+		const sameCol = source.columnKey === target.columnKey;
+		const rankDiff = target.rank - source.rank;
+
+		const isResidual = kind === 'residual' || (sameCol && rankDiff > 1 && isResidualSkipTarget(target.node));
+		const isSharedKv = kind === 'shared_kv';
+		const edgeColor = isSharedKv
+			? pal.edge.shared_kv
+			: isResidual
+				? pal.edge.residual
+				: pal.edge.data;
+		const baseOpacity = isSharedKv
+			? (currentTheme === 'light' ? 0.78 : 0.72)
+			: isResidual
+				? (currentTheme === 'light' ? 0.86 : 0.78)
+				: (currentTheme === 'light' ? 0.78 : 0.68);
+
+		const sourceHeads = source.headInfo ? source.headInfo.slabs : 1;
+		const targetHeads = target.headInfo ? target.headInfo.slabs : 1;
+		const bothHeads = Boolean(source.headInfo && target.headInfo);
+		const headCount = (expandAllHeads && bothHeads && sameCol && rankDiff === 1)
+			? Math.max(1, Math.min(sourceHeads, targetHeads))
+			: 1;
+
+		for (let hIdx = 0; hIdx < headCount; hIdx++) {
+			const sHeadIdx = source.headInfo
+				? (headCount === 1 ? Math.floor(sourceHeads / 2) : Math.round((hIdx / (headCount - 1)) * (sourceHeads - 1)))
+				: 0;
+			const tHeadIdx = target.headInfo
+				? (headCount === 1 ? Math.floor(targetHeads / 2) : Math.round((hIdx / (headCount - 1)) * (targetHeads - 1)))
+				: 0;
+			const sZ = (source.z || 0) + (source.headInfo ? headStackZ(source, sHeadIdx) : 0.45);
+			const tZ = (target.z || 0) + (target.headInfo ? headStackZ(target, tHeadIdx) : 0.45);
+			const thickness = headCount > 1 ? 0.055 : (isResidual ? 0.11 : 0.09);
+			const opacity = headCount > 1 ? baseOpacity * 0.68 : baseOpacity;
+
+			const common = {
+				color: edgeColor,
+				opacity,
+				thickness,
+				headHeight: headCount > 1 ? 0.38 : 0.52,
+				headRadius: headCount > 1 ? 0.14 : 0.2,
+				flowKey,
+				fromId: edge.from,
+				toId: edge.to,
+			};
+
+			// Case 1: Cross-column shared_kv -> clean violet arc behind all columns & 3D planes
+			if (!sameCol && isSharedKv) {
+				const lane = sharedKvLane++;
+				const backZ = (branchView3D ? minSceneZ - 4.8 : -3.4) - lane * 1.15;
+				const sx = source.x;
+				const sy = source.y;
+				const tx = target.x;
+				const ty = target.y;
+				addCleanArrow(
+					[
+						[sx, sy, sZ],
+						[sx, sy, backZ],
+						[tx, sy, backZ],
+						[tx, ty, backZ],
+						[tx, ty, tZ],
+					],
+					{ ...common, fillet: 2.0 }
+				);
+				continue;
+			}
+
+			// Case 2: Cross-column edge (Vision/Audio -> Embed, Embed -> Layer 0, Layer k -> k+1, Layer -> Output)
+			if (!sameCol && srcCol && dstCol) {
+				const srcIdx = columnIndexMap.get(srcCol.key) ?? 0;
+				const dstIdx = columnIndexMap.get(dstCol.key) ?? 0;
+				const colSpan = Math.abs(dstIdx - srcIdx);
+				const movingRight = dstCol.centerX >= srcCol.centerX;
+
+				// Non-adjacent cross-column edge (e.g., Vision Encoder jumping over Audio Encoder to Embedding):
+				// Route cleanly underneath intervening columns so arrows never slice through another column!
+				if (colSpan > 1) {
+					const lane = underBusLane++;
+					let lowestY = Math.min(source.y - source.h / 2, target.y - target.h / 2);
+					const lo = Math.min(srcIdx, dstIdx);
+					const hi = Math.max(srcIdx, dstIdx);
+					for (let ci = lo + 1; ci < hi; ci++) {
+						const midCol = columns.get(columnOrder[ci].key);
+						if (midCol && midCol.height) lowestY = Math.min(lowestY, -midCol.height);
+					}
+					const busY = lowestY - 4.2 - lane * 2.1;
+					const tx = target.x + (movingRight ? -(target.w / 2 + 0.12) : target.w / 2 + 0.12);
+					const entryX = movingRight
+						? dstCol.left - 3.2 - lane * 1.4
+						: dstCol.right + 3.2 + lane * 1.4;
+					addCleanArrow(
+						[
+							[source.x, source.y - source.h / 2 - 0.08, sZ],
+							[source.x, busY, sZ],
+							[entryX, busY, tZ],
+							[entryX, target.y, tZ],
+							[tx, target.y, tZ],
+						],
+						{ ...common, fillet: 2.0 }
+					);
+					continue;
+				}
+
+				// Adjacent cross-column edge -> crisp bridge inside the open inter-column gap
+				const gapKey = `${srcCol.key}->${dstCol.key}`;
+				const lane = nextLane(gapBridgeLane, gapKey);
+				const sx = source.x + (movingRight ? source.w / 2 + 0.08 : -(source.w / 2 + 0.08));
+				const tx = target.x + (movingRight ? -(target.w / 2 + 0.12) : target.w / 2 + 0.12);
+				const gapCenter = movingRight
+					? (srcCol.right + dstCol.left) / 2
+					: (dstCol.right + srcCol.left) / 2;
+				const laneX = gapCenter + (lane % 2 === 0 ? 1 : -1) * Math.ceil(lane / 2) * 1.45;
+				if (branchView3D && Math.abs(sZ - tZ) > 0.35) {
+					addCleanArrow(
+						[
+							[sx, source.y, sZ],
+							[laneX, source.y, sZ],
+							[laneX, source.y, tZ],
+							[laneX, target.y, tZ],
+							[tx, target.y, tZ],
+						],
+						{ ...common, fillet: 1.8 }
+					);
+				} else {
+					const bridgeZ = Math.max(sZ, tZ) + 0.2;
+					addCleanArrow(
+						[
+							[sx, source.y, bridgeZ],
+							[laneX, source.y, bridgeZ],
+							[laneX, target.y, bridgeZ],
+							[tx, target.y, bridgeZ],
+						],
+						{ ...common, fillet: 1.8 }
+					);
+				}
+				continue;
+			}
+
+			// Case 3: 3D branch view -> clean architectural staged rounded-3D polylines (zero block slicing!)
+			if (branchView3D && sameCol && srcCol) {
+				if (rankDiff > 1) {
+					if (isResidual) {
+						// Left-side architectural residual rail outside all blocks in this column
+						const lane = nextLane(leftGutterLane, srcCol.key);
+						const railX = srcCol.left - 2.8 - lane * 1.5;
+						const sx = source.x - source.w / 2 - 0.08;
+						const tx = target.x - target.w / 2 - 0.12;
+						addCleanArrow(
+							[
+								[sx, source.y, sZ],
+								[railX, source.y, sZ],
+								[railX, source.y, tZ],
+								[railX, target.y, tZ],
+								[tx, target.y, tZ],
+							],
+							{ ...common, fillet: 1.6 }
+						);
+					} else {
+						// Check if the vertical corridor in source's own Z-lane is clear of intervening blocks
+						const sx = source.x + portOffsetX(source, outgoingBySource.get(edge.from), edge);
+						const tx = target.x + portOffsetX(target, incomingByTarget.get(edge.to), edge);
+						const sy = source.y - source.h / 2 - 0.08;
+						const ty = target.y + target.h / 2 + 0.1;
+						const corridorBlocked = srcCol.items.some((other) => {
+							if (other.rank <= source.rank || other.rank >= target.rank) return false;
+							const zHalf = (other.headInfo ? headStackDepth(other) / 2 : 0.65) + 2.4;
+							const xHalf = other.w / 2 + 1.8;
+							return Math.abs((other.z || 0) - sZ) < zHalf && Math.abs(other.x - sx) < xHalf;
+						});
+
+						if (!corridorBlocked) {
+							// Dedicated Z-plane drop straight down to the open inter-rank bus right above target!
+							const gapKey = `${target.columnKey}:in:${target.rank}`;
+							const elbowIdx = nextLane(rankElbowLane, gapKey);
+							const busY = ty + 2.2 + (elbowIdx % 4) * 0.72;
+							addCleanArrow(
+								[
+									[sx, sy, sZ],
+									[sx, busY, sZ],
+									[tx, busY, tZ],
+									[tx, ty, tZ],
+								],
+								{ ...common, fillet: 1.45 }
+							);
+						} else {
+							// Right-side architectural skip rail outside all blocks in this column
+							const lane = nextLane(rightGutterLane, srcCol.key);
+							const railX = srcCol.right + 2.8 + lane * 1.5;
+							const sxR = source.x + source.w / 2 + 0.08;
+							const txR = target.x + target.w / 2 + 0.12;
+							addCleanArrow(
+								[
+									[sxR, source.y, sZ],
+									[railX, source.y, sZ],
+									[railX, source.y, tZ],
+									[railX, target.y, tZ],
+									[txR, target.y, tZ],
+								],
+								{ ...common, fillet: 1.6 }
+							);
+						}
+					}
+					continue;
+				}
+
+				// Adjacent rank (rankDiff === 1) in 3D branches mode:
+				// Depart vertically, glide across (X, Z) strictly inside the open inter-rank air gap, drop vertically into target!
+				const sx = source.x + portOffsetX(source, outgoingBySource.get(edge.from), edge);
+				const tx = target.x + portOffsetX(target, incomingByTarget.get(edge.to), edge);
+				const sy = source.y - source.h / 2 - 0.08;
+				const ty = target.y + target.h / 2 + 0.1;
+
+				if (Math.abs(tx - sx) < 0.35 && Math.abs(tZ - sZ) < 0.35) {
+					addCleanArrow([[sx, sy, sZ], [tx, ty, tZ]], { ...common, fillet: 0.4 });
+				} else {
+					const gapKey = `${source.columnKey}:${source.rank}`;
+					const elbowIdx = nextLane(rankElbowLane, gapKey);
+					const spanY = sy - ty;
+					const frac = THREE.MathUtils.clamp(0.46 + ((elbowIdx % 5) - 2) * 0.095, 0.24, 0.74);
+					const busY = sy - spanY * frac;
+					addCleanArrow(
+						[
+							[sx, sy, sZ],
+							[sx, busY, sZ],
+							[tx, busY, tZ],
+							[tx, ty, tZ],
+						],
+						{ ...common, fillet: Math.min(1.4, spanY * 0.3) }
+					);
+				}
+				continue;
+			}
+
+			// Case 4: Flat-mode same-column skip edge (rankDiff > 1) -> clean PCB-style side gutter!
+			if (sameCol && rankDiff > 1 && srcCol) {
+				if (isResidual) {
+					// Left-side residual highway
+					const lane = nextLane(leftGutterLane, srcCol.key);
+					const railX = srcCol.left - 2.6 - lane * 1.45;
+					const sx = source.x - source.w / 2 - 0.08;
+					const tx = target.x - target.w / 2 - 0.12;
+					const z = Math.max(sZ, tZ) + 0.15;
+					addCleanArrow(
+						[
+							[sx, source.y, z],
+							[railX, source.y, z],
+							[railX, target.y, z],
+							[tx, target.y, z],
+						],
+						{ ...common, fillet: 1.5 }
+					);
+				} else {
+					// Right-side skip bus (e.g. V heads -> A·V, ffn_norm -> shared expert, qr_norm -> index_wq)
+					const lane = nextLane(rightGutterLane, srcCol.key);
+					const railX = srcCol.right + 2.6 + lane * 1.45;
+					const sx = source.x + source.w / 2 + 0.08;
+					const tx = target.x + target.w / 2 + 0.12;
+					const z = Math.max(sZ, tZ) + 0.15;
+					addCleanArrow(
+						[
+							[sx, source.y, z],
+							[railX, source.y, z],
+							[railX, target.y, z],
+							[tx, target.y, z],
+						],
+						{ ...common, fillet: 1.5 }
+					);
+				}
+				continue;
+			}
+
+			// Case 5: Flat-mode same-column adjacent rank (rankDiff === 1) -> crisp vertical or rounded elbow!
+			const sx = source.x + portOffsetX(source, outgoingBySource.get(edge.from), edge);
+			const tx = target.x + portOffsetX(target, incomingByTarget.get(edge.to), edge);
+			const sy = source.y - source.h / 2 - 0.08;
+			const ty = target.y + target.h / 2 + 0.1;
+
+			if (Math.abs(tx - sx) < 0.3) {
+				addCleanArrow([[sx, sy, sZ], [tx, ty, tZ]], { ...common, fillet: 0.4 });
+			} else {
+				const gapKey = `${source.columnKey}:${source.rank}`;
+				const elbowIdx = nextLane(rankElbowLane, gapKey);
+				const spanY = sy - ty;
+				const frac = THREE.MathUtils.clamp(0.45 + ((elbowIdx % 4) - 1.5) * 0.1, 0.25, 0.72);
+				const busY = sy - spanY * frac;
+				const midZ = (sZ + tZ) / 2;
+				addCleanArrow(
+					[
+						[sx, sy, sZ],
+						[sx, busY, midZ],
+						[tx, busY, midZ],
+						[tx, ty, tZ],
+					],
+					{ ...common, fillet: Math.min(1.15, spanY * 0.28) }
+				);
+			}
+		}
 	}
 
+	// Weight arrows (W -> op)
 	for (const node of nodes) {
 		const target = nodeItems.get(node.id);
-		if (!target) continue;
 		const weight = weightItems.get(node.id);
-		if (weight) addWeightArrow(weight, target);
+		if (weight && target) addWeightArrow(weight, target);
 	}
 
+	// Repeat-loop indicators for representative layers (tucked cleanly inside column gutter)
 	const repeatDetails = (skeleton.model && skeleton.model.layer_details) || {};
 	const repeatSchedule = (skeleton.model && Array.isArray(skeleton.model.layer_schedule)) ? skeleton.model.layer_schedule : [];
-	const repeatSignature = (entry) => `${entry.attention || ''}|${entry.kv || 'none'}|${Boolean(entry.engram)}`;
-	const templateBySignature = new Map(
-		Object.entries(repeatDetails).map(([layer, detail]) => [repeatSignature(detail), Number(layer)])
-	);
-	const templateList = Object.entries(repeatDetails).map(([layer, detail]) => ({ layer: Number(layer), ...detail }));
-	const templateFor = (entry) => {
-		const exact = templateBySignature.get(repeatSignature(entry));
-		if (exact !== undefined) return exact;
-		const byAttention = templateList.find((detail) => detail.attention === entry.attention);
-		return byAttention ? byAttention.layer : templateList[0]?.layer ?? 0;
-	};
-	const maxRun = new Map();
-	let previousTemplate = null;
-	let currentRun = 0;
-	for (const entry of repeatSchedule) {
-		const template = templateFor(entry);
-		if (template === previousTemplate) currentRun += 1;
-		else {
-			previousTemplate = template;
-			currentRun = 1;
+	if (repeatSchedule.length && Object.keys(repeatDetails).length) {
+		const repeatSig = (e) => `${e.attention || ''}|${e.kv || 'none'}|${Boolean(e.engram)}`;
+		const tplBySig = new Map(Object.entries(repeatDetails).map(([l, d]) => [repeatSig(d), Number(l)]));
+		const tplList = Object.entries(repeatDetails).map(([l, d]) => ({ layer: Number(l), ...d }));
+		const tplFor = (e) => {
+			const exact = tplBySig.get(repeatSig(e));
+			if (exact !== undefined) return exact;
+			const byAttn = tplList.find((d) => d.attention === e.attention);
+			return byAttn ? byAttn.layer : tplList[0]?.layer ?? 0;
+		};
+		const maxRun = new Map();
+		let prevTpl = null;
+		let curRun = 0;
+		for (const entry of repeatSchedule) {
+			const tpl = tplFor(entry);
+			if (tpl === prevTpl) curRun += 1;
+			else {
+				prevTpl = tpl;
+				curRun = 1;
+			}
+			maxRun.set(tpl, Math.max(maxRun.get(tpl) || 1, curRun));
 		}
-		maxRun.set(template, Math.max(maxRun.get(template) || 1, currentRun));
-	}
-	const repeatedTemplates = [...maxRun.entries()].filter(([, run]) => run > 1).map(([template]) => template);
-
-	for (const template of repeatedTemplates) {
-		const column = columns.get(`layer:${template}`);
-		if (!column) continue;
-		const sourceNode = [...column.nodes].reverse().find((node) => node.section === 'mlp' && (node.op === 'residual_add' || node.op === 'hc_post'));
-		const targetNode = column.nodes.find((node) => node.op === 'input') ||
-			[...column.nodes]
-				.filter((node) => node.section === 'attention' || node.section === 'mlp')
-				.sort((a, b) => (nodeItems.get(b.id)?.y || 0) - (nodeItems.get(a.id)?.y || 0))[0];
-		if (!sourceNode || !targetNode) continue;
-		const source = nodeItems.get(sourceNode.id);
-		const target = nodeItems.get(targetNode.id);
-		if (!source || !target || source === target) continue;
-		const xOut = column.right + 5.0;
-		const z = (source.z || 0) + 0.6;
-		addRoutedArrow([
-			[source.x + source.w / 2, source.y, z],
-			[xOut, source.y, z],
-			[xOut, target.y, z],
-			[target.x + target.w / 2, target.y, z],
-		], 0x38bdf8, 0.38, 0.07, 0.45, 0.18);
-		addLabel(`repeat ×${maxRun.get(template)}`, xOut + 2.0, (source.y + target.y) / 2, 0.95, {
-			section: true,
-			centerX: 0.5,
-			centerY: 0.5,
-		});
+		for (const [tpl, run] of maxRun.entries()) {
+			if (run <= 1) continue;
+			const column = columns.get(`layer:${tpl}`);
+			if (!column) continue;
+			const sourceNode = [...column.nodes].reverse().find((n) => (n.section === 'mlp' || n.section === 'ssm' || n.section === 'encoder') && (n.op === 'residual_add' || n.op === 'hc_post'))
+				|| [...column.nodes].reverse().find((n) => n.op === 'residual_add' || n.op === 'hc_post')
+				|| column.nodes[column.nodes.length - 1];
+			const targetNode = column.nodes.find((n) => n.op === 'input') ||
+				[...column.nodes]
+					.filter((n) => n.section === 'attention' || n.section === 'mlp' || n.section === 'ssm' || n.section === 'encoder')
+					.sort((a, b) => (nodeItems.get(b.id)?.y || 0) - (nodeItems.get(a.id)?.y || 0))[0];
+			if (!sourceNode || !targetNode) continue;
+			const source = nodeItems.get(sourceNode.id);
+			const target = nodeItems.get(targetNode.id);
+			if (!source || !target || source === target) continue;
+			const usedRight = rightGutterLane.get(column.key) || 0;
+			const xOut = column.right + 2.8 + usedRight * 1.45;
+			const z = (source.z || 0) + 0.55;
+			addCleanArrow(
+				[
+					[source.x + source.w / 2 + 0.1, source.y, z],
+					[xOut, source.y, z],
+					[xOut, target.y, z],
+					[target.x + target.w / 2 + 0.12, target.y, z],
+				],
+				{
+					color: pal.edge.repeat,
+					opacity: currentTheme === 'light' ? 0.55 : 0.45,
+					thickness: 0.065,
+					headHeight: 0.44,
+					headRadius: 0.17,
+					fillet: 1.6,
+				}
+			);
+			addLabel(`repeat ×${run}`, xOut + 1.8, (source.y + target.y) / 2, 0.95, {
+				section: true,
+				centerX: 0,
+				centerY: 0.5,
+			});
+		}
 	}
 
 	setupFlow(skeleton, nodeItems);
 
+	// Column headers & divider bars
 	const scheduleByLayer = new Map(
 		((skeleton.model && skeleton.model.layer_schedule) || []).map((item) => [item.layer, item])
 	);
@@ -2898,24 +2231,27 @@ function renderSkeleton(skeleton) {
 			engram: Boolean(identity && identity.engram),
 		});
 		addLine(
-			[
-				[column.left, 2.8],
-				[column.right, 2.8],
-			],
-			COLORS.line,
-			0.32
+			[[column.left, 2.4], [column.right, 2.4]],
+			pal.line,
+			currentTheme === 'light' ? 0.35 : 0.32
 		);
 	}
 
-	if (skeleton.model && Array.isArray(skeleton.model.layer_schedule)) {
-		addLayerSchedule(skeleton.model.layer_schedule, skeleton.model);
+	// Render crisp HTML/CSS HUD Layer Forward-Order Strip inside .llm-head-stack
+	if (layerMapContainer) {
+		renderLayerMap(layerMapContainer, skeleton, {
+			onSelectLayer: focusColumnForLayerEntry,
+		});
 	}
 
+	// Clean content bounds (configureCamera accounts dynamically for the exact HUD height!)
 	const contentBounds = new THREE.Box3().setFromObject(modelGroup);
 	if (!contentBounds.isEmpty()) {
-		viewBounds.copy(contentBounds).expandByScalar(5);
-		viewBounds.max.y += (skeleton.model && Array.isArray(skeleton.model.layer_schedule)) ? 50 : 50;
+		viewBounds.copy(contentBounds).expandByScalar(5.5);
+		viewBounds.max.y += 6;
+		viewBounds.min.y -= 6;
 	}
+
 	const tensorCount = Object.keys(skeleton.tensors).length;
 	const modelName = (skeleton.model && (skeleton.model.name || skeleton.model.id)) || 'model';
 	const sequenceLength = skeleton.input && Number.isFinite(skeleton.input.sequence_length) ? skeleton.input.sequence_length : '—';
@@ -2923,32 +2259,46 @@ function renderSkeleton(skeleton) {
 	const cardLines = skeleton.model && Array.isArray(skeleton.model.card_lines)
 		? skeleton.model.card_lines
 		: [
-			`${totalLayers} layers · ${nodes.length} ops`,
-			`${tensorCount} tensor shapes · weights + activations · no values`,
-			`${representative ? `${presentLayers.length} operation variants · ${totalLayers}-layer order above` : `${presentLayers.length} layers shown`} · sequence ${sequenceLength}`,
+			`${totalLayers} layers · ${nodes.length} ops · ${edges.length} edges`,
+			`${tensorCount} tensor shapes · ${representative ? `${presentLayers.length} variants + ${totalLayers}-layer map` : `${presentLayers.length} layers`} · seq ${sequenceLength}`,
 		];
-	updateModelCard(`${modelName} · data-flow skeleton`, cardLines);
+	updateModelCard(modelName, cardLines);
 	updateHeadToggle(skeleton);
 	finalizeBuild();
-	setPanelStatus(`Rendered data-flow skeleton · ${totalLayers} layers · ${nodes.length} ops · ${skeleton.graph.edges.length} edges · shape-only weights + activations.`);
+
+	// Run real-time verification (preserving any extra HF checkpoint checks)
+	const extraChecks = currentVerification && Array.isArray(currentVerification.checks)
+		? currentVerification.checks.filter((c) => c.id === 'checkpoint_keys' || c.id === 'checkpoint_shapes')
+		: [];
+	currentVerification = verifySkeleton(skeleton, extraChecks);
+	updateVerificationBadge(currentVerification);
+	setPanelStatus(`Rendered ${modelName} · ${totalLayers} layers · ${nodes.length} ops · ${edges.length} edges.`);
 }
 
-function renderArchitecture(spec) {
-	currentSpec = spec;
-	currentView = 'architecture';
-	document.body.classList.remove('llm-skeleton-active');
-	clearScene();
-	buildArchitectureScene(spec);
-	const contentBounds = new THREE.Box3().setFromObject(modelGroup);
-	if (!contentBounds.isEmpty()) {
-		viewBounds.copy(contentBounds).expandByScalar(4);
-		viewBounds.max.y += 22;
+/* --- Camera & Viewport Sizing ------------------------------------ */
+
+function updateModelCard(title, lines) {
+	if (!modelCard) return;
+	const titleEl = modelCard.querySelector('.llm-model-title');
+	const statsEl = modelCard.querySelector('.llm-model-stats');
+	if (titleEl) titleEl.textContent = title;
+	if (statsEl) {
+		statsEl.replaceChildren();
+		for (const line of lines) {
+			const span = document.createElement('span');
+			span.textContent = line;
+			statsEl.append(span);
+		}
 	}
-	updateModelCard(spec.title, architectureStats(spec));
-	finalizeBuild();
-	setPanelStatus(
-		`Rendered ${spec.title} · ${spec.layers} layers · ${fmtNumber(spec.hidden)} hidden${spec.multimodal ? ' · text backbone' : ''}${layerMode === 'expanded' ? ` · all ${spec.layers} layers shown` : ''}.`
-	);
+	showModelCard();
+}
+
+function hideModelCard() {
+	if (modelCard) modelCard.classList.add('is-hidden');
+}
+
+function showModelCard() {
+	if (modelCard) modelCard.classList.remove('is-hidden');
 }
 
 function configureCamera() {
@@ -2958,13 +2308,29 @@ function configureCamera() {
 	const size = bounds.getSize(new THREE.Vector3());
 	const center = bounds.getCenter(new THREE.Vector3());
 	const verticalFov = THREE.MathUtils.degToRad(camera.fov);
-	const fitHeight = size.y / (2 * Math.tan(verticalFov / 2));
-	const fitWidth = size.x / (2 * Math.tan(verticalFov / 2) * camera.aspect);
-	const distance = Math.max(fitHeight, fitWidth) * 1.08;
-	const direction = branchView3D ? new THREE.Vector3(1.55, 0.5, 1.35).normalize() : new THREE.Vector3(1.1, 0.35, 0.9).normalize();
+
+	// Dynamically reserve exact pixel height for #llm-model-card + #llm-layer-map at top & legend at bottom
+	const viewportH = Math.max(320, stage.clientHeight);
+	const hudTopPx = headStack ? (headStack.offsetHeight + 28) : 96;
+	const hudBottomPx = 76;
+	const availFrac = THREE.MathUtils.clamp(1 - (hudTopPx + hudBottomPx) / viewportH, 0.44, 0.88);
+
+	const effectiveW = branchView3D ? (size.x * 0.912 + size.z * 0.410) : size.x;
+	const fitHeight = (size.y / availFrac) / (2 * Math.tan(verticalFov / 2));
+	const fitWidth = effectiveW / (2 * Math.tan(verticalFov / 2) * camera.aspect);
+	const distance = Math.max(fitHeight, fitWidth) * (branchView3D ? 1.06 : 1.05);
+
+	// Shift target upward so the 3D scene centers cleanly inside the unobstructed middle band
+	const visibleWorldH = 2 * distance * Math.tan(verticalFov / 2);
+	const shiftFrac = (hudTopPx - hudBottomPx) / (2 * viewportH);
+	center.y += visibleWorldH * shiftFrac;
+
+	const direction = branchView3D
+		? new THREE.Vector3(0.70, 0.30, 1.56).normalize()
+		: new THREE.Vector3(0.55, 0.22, 1.0).normalize();
 	camera.position.copy(center).add(direction.multiplyScalar(distance));
 	controls.target.copy(center);
-	controls.minDistance = distance * 0.01;
+	controls.minDistance = distance * 0.015;
 	controls.maxDistance = distance * 2.8;
 	camera.near = Math.max(0.05, distance * 0.0003);
 	camera.far = Math.max(3000, distance * 6);
@@ -2985,7 +2351,6 @@ function resize() {
 	camera.aspect = width / height;
 	camera.updateProjectionMatrix();
 	const isMobile = width <= 800;
-	stage.classList.toggle('llm-compact-labels', width < 1200);
 	for (const line of sectionLines) line.visible = !isMobile;
 	if (!hasInteracted) configureCamera();
 }
@@ -2997,68 +2362,77 @@ function resetView() {
 	configureCamera();
 }
 
+/* --- Hover Tooltip (KaTeX) & Click-to-Pin Block Inspector -------- */
+
 function setHovered(mesh) {
 	if (hovered === mesh) return;
-	if (hovered) {
-		const material = hovered.userData.visualMaterial || hovered.material;
-		const visual = hovered.userData.visualMesh || hovered;
-		material.emissiveIntensity = Number.isFinite(hovered.userData.baseEmissive) ? hovered.userData.baseEmissive : 0;
-		visual.scale.setScalar(1);
+	if (hovered && hovered !== inspectedMesh) {
+		const mat = hovered.userData.visualMaterial || hovered.material;
+		const vis = hovered.userData.visualMesh || hovered;
+		mat.emissiveIntensity = Number.isFinite(hovered.userData.baseEmissive) ? hovered.userData.baseEmissive : 0;
+		vis.scale.setScalar(1);
 	}
 	hovered = mesh;
-	if (hovered) {
-		const material = hovered.userData.visualMaterial || hovered.material;
-		const visual = hovered.userData.visualMesh || hovered;
-		material.emissiveIntensity = 0.3;
-		visual.scale.setScalar(1.018);
+	if (hovered && hovered !== inspectedMesh) {
+		const mat = hovered.userData.visualMaterial || hovered.material;
+		const vis = hovered.userData.visualMesh || hovered;
+		mat.emissiveIntensity = currentTheme === 'light' ? 0.18 : 0.34;
+		vis.scale.setScalar(1.025);
 	}
 }
 
 function showTooltip(mesh, event) {
 	const rect = stage.getBoundingClientRect();
+	const exp = mesh.userData.explanation;
 	tooltip.replaceChildren();
+
+	const head = document.createElement('div');
+	head.className = 'llm-tooltip-head';
 	const name = document.createElement('strong');
-	name.textContent = mesh.userData.name;
-	const kind = document.createElement('span');
-	kind.textContent = mesh.userData.kind === 'weight' ? 'Fixed parameter' : 'Operation';
-	tooltip.append(name, kind);
+	name.textContent = exp ? exp.title : mesh.userData.name;
+	const sub = document.createElement('span');
+	sub.className = 'llm-tooltip-sub';
+	sub.textContent = exp ? exp.subtitle : (mesh.userData.kind === 'weight' ? 'Parameter' : 'Operation');
+	head.append(name, sub);
+	tooltip.append(head);
+
 	if (mesh.userData.shape) {
 		const shape = document.createElement('span');
 		shape.className = 'llm-tooltip-shape';
-		shape.textContent = mesh.userData.shape;
+		shape.textContent = `shape ${mesh.userData.shape}`;
 		tooltip.append(shape);
 	}
-	if (mesh.userData.nodeOp) {
-		const op = document.createElement('span');
-		op.className = 'llm-tooltip-op';
-		op.textContent = `op: ${mesh.userData.nodeOp}`;
-		tooltip.append(op);
+
+	if (exp && exp.shortSummary) {
+		const desc = document.createElement('div');
+		desc.className = 'llm-tooltip-description';
+		desc.textContent = exp.shortSummary;
+		tooltip.append(desc);
 	}
-	if (mesh.userData.description) {
-		const description = document.createElement('div');
-		description.className = 'llm-tooltip-description';
-		description.textContent = mesh.userData.description;
-		tooltip.append(description);
+
+	if (exp && exp.latex) {
+		const formulaEl = document.createElement('div');
+		formulaEl.className = 'llm-tooltip-formula';
+		renderLatex(formulaEl, exp.latex, true);
+		tooltip.append(formulaEl);
 	}
-	if (mesh.userData.formula) {
-		const formula = document.createElement('code');
-		formula.className = 'llm-tooltip-formula';
-		formula.textContent = mesh.userData.formula;
-		tooltip.append(formula);
-	}
-	if (mesh.userData.meta) {
-		const meta = document.createElement('span');
-		meta.className = 'llm-tooltip-meta';
-		meta.textContent = mesh.userData.meta;
-		tooltip.append(meta);
-	}
+
+	const cta = document.createElement('div');
+	cta.className = 'llm-tooltip-cta';
+	const metaSpan = document.createElement('span');
+	metaSpan.textContent = (exp && exp.meta) ? exp.meta : '';
+	const clickHint = document.createElement('span');
+	clickHint.textContent = 'Click block for full breakdown →';
+	cta.append(metaSpan, clickHint);
+	tooltip.append(cta);
+
 	tooltip.classList.add('is-visible');
-	const tooltipWidth = tooltip.offsetWidth;
-	const tooltipHeight = tooltip.offsetHeight;
-	let x = event.clientX - rect.left + 12;
-	let y = event.clientY - rect.top + 12;
-	if (x + tooltipWidth > rect.width - 8) x = event.clientX - rect.left - tooltipWidth - 12;
-	if (y + tooltipHeight > rect.height - 8) y = event.clientY - rect.top - tooltipHeight - 12;
+	const tw = tooltip.offsetWidth;
+	const th = tooltip.offsetHeight;
+	let x = event.clientX - rect.left + 14;
+	let y = event.clientY - rect.top + 14;
+	if (x + tw > rect.width - 10) x = event.clientX - rect.left - tw - 14;
+	if (y + th > rect.height - 10) y = event.clientY - rect.top - th - 14;
 	tooltip.style.left = `${Math.max(8, x)}px`;
 	tooltip.style.top = `${Math.max(8, y)}px`;
 }
@@ -3067,6 +2441,124 @@ function hideTooltip() {
 	tooltip.classList.remove('is-visible');
 	setHovered(null);
 }
+
+function clearInspectedHighlight() {
+	if (!flowRunning && !flowPaused) resetFlowEdges();
+	if (inspectedMesh) {
+		const mat = inspectedMesh.userData.visualMaterial || inspectedMesh.material;
+		const vis = inspectedMesh.userData.visualMesh || inspectedMesh;
+		mat.emissiveIntensity = Number.isFinite(inspectedMesh.userData.baseEmissive) ? inspectedMesh.userData.baseEmissive : 0;
+		vis.scale.setScalar(1);
+	}
+}
+
+function highlightInspectedConnections(mesh) {
+	if (!mesh) return;
+	const pal = palette();
+	const mat = mesh.userData.visualMaterial || mesh.material;
+	const vis = mesh.userData.visualMesh || mesh;
+	mat.emissive.setHex(pal.inspect.emissive);
+	mat.emissiveIntensity = currentTheme === 'light' ? 0.25 : 0.45;
+	vis.scale.setScalar(1.04);
+
+	if (!flowRunning && !flowPaused && mesh.userData.nodeId) {
+		const connected = edgeVisualsByNode.get(mesh.userData.nodeId) || [];
+		for (const visual of connected) {
+			visual.material.color.setHex(pal.inspect.edge);
+			visual.material.opacity = 0.96;
+		}
+	}
+}
+
+function openInspectorForMesh(mesh) {
+	if (!mesh || !inspector) return;
+	clearInspectedHighlight();
+	inspectedMesh = mesh;
+	highlightInspectedConnections(mesh);
+
+	const exp = mesh.userData.explanation;
+	if (!exp) return;
+
+	inspectorTitle.textContent = exp.title;
+	inspectorSubtitle.textContent = exp.subtitle;
+	renderLatex(inspectorFormula, exp.latex, true);
+
+	inspectorSymbols.replaceChildren();
+	for (const item of exp.symbols || []) {
+		const li = document.createElement('li');
+		const symSpan = document.createElement('span');
+		symSpan.className = 'llm-sym-key';
+		renderLatex(symSpan, item.sym, false);
+		const meanSpan = document.createElement('span');
+		meanSpan.textContent = item.meaning;
+		li.append(symSpan, meanSpan);
+		inspectorSymbols.append(li);
+	}
+
+	inspectorIntuition.textContent = exp.intuition || exp.shortSummary || '';
+
+	inspectorShapes.replaceChildren();
+	inspectorShapesWrap.hidden = !(exp.shapeRows && exp.shapeRows.length);
+	for (const row of exp.shapeRows || []) {
+		const div = document.createElement('div');
+		div.className = 'llm-shape-row';
+		const left = document.createElement('span');
+		left.className = 'llm-shape-name';
+		const role = document.createElement('span');
+		role.className = 'llm-shape-role';
+		role.textContent = row.role;
+		left.append(role, document.createTextNode(row.name));
+		const dims = document.createElement('span');
+		dims.className = 'llm-shape-dims';
+		dims.textContent = row.shape;
+		div.append(left, dims);
+		inspectorShapes.append(div);
+	}
+
+	inspectorLinks.replaceChildren();
+	const hasLinks = (exp.upstream && exp.upstream.length) || (exp.downstream && exp.downstream.length);
+	inspectorLinksWrap.hidden = !hasLinks;
+	for (const up of exp.upstream || []) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'llm-conn-chip';
+		btn.textContent = `← ${up.label}`;
+		btn.title = `Jump to upstream block: ${up.label}`;
+		btn.addEventListener('click', () => jumpToNodeId(up.id));
+		inspectorLinks.append(btn);
+	}
+	for (const dn of exp.downstream || []) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'llm-conn-chip';
+		btn.textContent = `${dn.label} →`;
+		btn.title = `Jump to downstream block: ${dn.label}`;
+		btn.addEventListener('click', () => jumpToNodeId(dn.id));
+		inspectorLinks.append(btn);
+	}
+
+	inspector.hidden = false;
+	hideTooltip();
+}
+
+function jumpToNodeId(nodeId) {
+	const item = flowNodeItems.get(nodeId);
+	if (item && item.mesh) {
+		openInspectorForMesh(item.mesh);
+	}
+}
+
+function closeInspector() {
+	clearInspectedHighlight();
+	inspectedMesh = null;
+	if (inspector) inspector.hidden = true;
+}
+
+if (inspectorClose) {
+	inspectorClose.addEventListener('click', closeInspector);
+}
+
+/* --- Raycasting & Pointer Interaction ---------------------------- */
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
@@ -3084,6 +2576,7 @@ function pick(event) {
 renderer.domElement.addEventListener('pointermove', (event) => {
 	if (event.pointerType === 'touch' || isDragging) return;
 	const mesh = pick(event);
+	renderer.domElement.style.cursor = mesh ? 'pointer' : 'grab';
 	if (mesh) {
 		setHovered(mesh);
 		showTooltip(mesh, event);
@@ -3104,29 +2597,17 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
 });
 
 renderer.domElement.addEventListener('pointerup', (event) => {
-	if (event.pointerType !== 'touch' || !pointerDown) return;
+	if (!pointerDown) return;
 	const travelled = Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y);
 	pointerDown = null;
-	if (travelled > 6) return;
+	if (travelled > 5) return;
 	const mesh = pick(event);
 	if (mesh) {
-		setHovered(mesh);
-		showTooltip(mesh, event);
-		window.setTimeout(() => {
-			if (hovered === mesh) hideTooltip();
-		}, 2800);
+		openInspectorForMesh(mesh);
 	} else {
-		hideTooltip();
+		closeInspector();
 	}
 });
-
-function hideModelCard() {
-	if (modelCard) modelCard.classList.add('is-hidden');
-}
-
-function showModelCard() {
-	if (modelCard) modelCard.classList.remove('is-hidden');
-}
 
 controls.addEventListener('start', () => {
 	isDragging = true;
@@ -3139,59 +2620,226 @@ controls.addEventListener('end', () => {
 	isDragging = false;
 });
 
-function setPanelCollapsed(collapsed) {
-	if (!panel || !panelToggle) return;
-	panel.classList.toggle('is-collapsed', collapsed);
-	panelToggle.setAttribute('aria-expanded', String(!collapsed));
-	const label = collapsed ? 'Expand architecture panel' : 'Minimize architecture panel';
-	panelToggle.setAttribute('aria-label', label);
-	panelToggle.title = label;
-	if (panelToggleIcon) panelToggleIcon.textContent = collapsed ? '›' : '‹';
-	window.setTimeout(resize, 240);
+/* --- Panel, Trace, Cache, Verification & Modals ------------------ */
+
+function setPanelStatus(message, isError = false) {
+	if (!panelStatus) return;
+	panelStatus.textContent = message;
+	panelStatus.classList.toggle('is-error', isError);
 }
 
-if (panelToggle) {
-	panelToggle.addEventListener('click', () => {
-		setPanelCollapsed(!panel.classList.contains('is-collapsed'));
-	});
+function setSelectedPreset(activeButton) {
+	for (const btn of presetButtons) {
+		btn.classList.toggle('is-selected', btn === activeButton);
+	}
 }
 
-if (window.matchMedia('(max-width: 800px)').matches) {
-	setPanelCollapsed(true);
+function renderTraceBox(entries) {
+	if (!traceList) return;
+	traceList.replaceChildren();
+	if (!entries || !entries.length) {
+		const li = document.createElement('li');
+		li.className = 'llm-trace-item is-idle';
+		li.innerHTML = 'Enter a Hugging Face URL to run <code>generate_from_hf.py</code> in-browser (Pyodide). Only metadata (<code>config.json</code>) is read — never weights.';
+		traceList.append(li);
+		return;
+	}
+	for (const entry of entries) {
+		const li = document.createElement('li');
+		li.className = `llm-trace-item is-${entry.status || 'done'}`;
+		const title = document.createElement('strong');
+		title.textContent = `[${entry.step}] ${entry.title}`;
+		const sub = document.createElement('span');
+		sub.className = 'llm-trace-sub';
+		sub.textContent = entry.detail || '';
+		li.append(title, sub);
+		traceList.append(li);
+	}
+	traceList.scrollTop = traceList.scrollHeight;
 }
 
-resetButton.addEventListener('click', resetView);
+function renderTraceDetailModal() {
+	if (!traceDetailList) return;
+	traceDetailList.replaceChildren();
+	if (!currentTrace || !currentTrace.length) {
+		const p = document.createElement('p');
+		p.className = 'llm-modal-hint';
+		p.textContent = 'No Hugging Face pipeline trace yet. Enter a Hugging Face URL in the left panel to run generate_from_hf.py via Pyodide and inspect every config field read.';
+		traceDetailList.append(p);
+		return;
+	}
+	for (const entry of currentTrace) {
+		const card = document.createElement('div');
+		card.className = 'llm-trace-card';
+		const head = document.createElement('div');
+		head.className = 'llm-trace-card-head';
+		const pill = document.createElement('span');
+		pill.className = 'llm-trace-pill';
+		pill.textContent = entry.step;
+		const title = document.createElement('span');
+		title.className = 'llm-trace-card-title';
+		title.textContent = entry.title;
+		head.append(pill, title);
+		card.append(head);
 
-if (headToggleButton) {
-	headToggleButton.addEventListener('click', () => {
-		expandAllHeads = !expandAllHeads;
-		if (currentSkeleton) renderSkeleton(currentSkeleton);
-	});
-}
-
-if (flowToggleButton) {
-	flowToggleButton.addEventListener('click', () => {
-		if (flowRunning) {
-			pauseFlow();
-		} else {
-			startFlow();
+		if (entry.detail) {
+			const detail = document.createElement('p');
+			detail.className = 'llm-trace-card-detail';
+			detail.textContent = entry.detail;
+			card.append(detail);
 		}
-	});
+		if (entry.fields && typeof entry.fields === 'object') {
+			const kv = document.createElement('div');
+			kv.className = 'llm-trace-kv';
+			for (const [k, v] of Object.entries(entry.fields)) {
+				const row = document.createElement('div');
+				const label = document.createElement('span');
+				label.textContent = `${k}: `;
+				row.append(label, document.createTextNode(Array.isArray(v) ? v.join(', ') : String(v)));
+				kv.append(row);
+			}
+			card.append(kv);
+		}
+		traceDetailList.append(card);
+	}
 }
 
-if (flowSpeedInput) {
-	flowSpeedInput.addEventListener('input', updateFlowSpeed);
+function updateVerificationBadge(report) {
+	if (!verifyBadge || !verifyText || !report) return;
+	const passed = report.checks.filter((c) => c.ok).length;
+	const total = report.checks.length;
+	verifyBadge.classList.toggle('is-error', !report.ok);
+	verifyText.textContent = report.ok
+		? `Verified · ${passed}/${total} checks passed`
+		: `Audit: ${report.errors.length} issue(s) (${passed}/${total} passed)`;
 }
 
-if (branch3DButton) {
-	branch3DButton.addEventListener('click', () => {
-		branchView3D = !branchView3D;
-		if (branch3DButton) branch3DButton.textContent = branchView3D ? 'Flat layout' : '3D QKV stack';
-		if (currentSkeleton) renderSkeleton(currentSkeleton);
-	});
+function openVerifyModal() {
+	if (!verifyModal || !currentVerification) return;
+	const rep = currentVerification;
+	const passed = rep.checks.filter((c) => c.ok).length;
+	verifySummary.classList.toggle('is-error', !rep.ok);
+	verifySummary.textContent = rep.ok
+		? `All ${passed}/${rep.checks.length} architecture & data-flow verification checks passed (${rep.nodes} ops, ${rep.edges} edges, ${rep.external_inputs} external input(s)).`
+		: `${rep.errors.length} verification error(s) found across ${rep.checks.length} checks.`;
+
+	verifyChecksEl.replaceChildren();
+	for (const check of rep.checks) {
+		const card = document.createElement('div');
+		card.className = 'llm-verify-card';
+		const head = document.createElement('div');
+		head.className = 'llm-verify-card-head';
+		const title = document.createElement('span');
+		title.className = 'llm-verify-card-title';
+		title.textContent = check.title;
+		const pill = document.createElement('span');
+		pill.className = `llm-verify-pill ${check.ok ? 'is-ok' : 'is-err'}`;
+		pill.textContent = check.ok ? 'PASS' : 'FAIL';
+		head.append(title, pill);
+		const detail = document.createElement('p');
+		detail.className = 'llm-verify-card-detail';
+		detail.textContent = check.detail;
+		card.append(head, detail);
+
+		if (check.errors && check.errors.length) {
+			const ul = document.createElement('ul');
+			ul.className = 'llm-verify-err-list';
+			for (const err of check.errors.slice(0, 12)) {
+				const li = document.createElement('li');
+				li.textContent = err;
+				ul.append(li);
+			}
+			card.append(ul);
+		}
+		verifyChecksEl.append(card);
+	}
+	verifyModal.hidden = false;
 }
 
-function validateSkeleton(skeleton) {
+function openJsonModal(tab = 'json') {
+	if (!jsonModal) return;
+	if (skeletonInput && currentSkeletonText) {
+		skeletonInput.value = currentSkeletonText;
+		skeletonInput.scrollTop = 0;
+	}
+	renderTraceDetailModal();
+	switchJsonModalTab(tab);
+	jsonModal.hidden = false;
+}
+
+function switchJsonModalTab(tab) {
+	const isJson = tab === 'json';
+	tabJsonBtn?.classList.toggle('is-active', isJson);
+	tabTraceBtn?.classList.toggle('is-active', !isJson);
+	tabJsonBtn?.setAttribute('aria-selected', String(isJson));
+	tabTraceBtn?.setAttribute('aria-selected', String(!isJson));
+	if (paneJson) paneJson.hidden = !isJson;
+	if (paneTrace) paneTrace.hidden = isJson;
+}
+
+function downloadCurrentSkeleton() {
+	if (!currentSkeleton) return;
+	const id = (currentSkeleton.model && (currentSkeleton.model.id || currentSkeleton.model.name)) || 'skeleton';
+	const filename = `${String(id).replace(/[^a-zA-Z0-9._-]+/g, '-')}.skeleton.json`;
+	const blob = new Blob([currentSkeletonText || JSON.stringify(currentSkeleton, null, 2)], { type: 'application/json' });
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = filename;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	URL.revokeObjectURL(url);
+}
+
+function refreshCacheUI() {
+	if (!cacheSection || !cacheList) return;
+	const items = listCachedSkeletons();
+	cacheSection.hidden = items.length === 0;
+	cacheList.replaceChildren();
+	for (const entry of items) {
+		const li = document.createElement('li');
+		li.className = 'llm-cache-row';
+		const loadBtn = document.createElement('button');
+		loadBtn.type = 'button';
+		loadBtn.className = 'llm-cache-load';
+		const nameSpan = document.createElement('span');
+		nameSpan.className = 'llm-cache-name';
+		nameSpan.textContent = entry.repoId;
+		const metaSpan = document.createElement('span');
+		metaSpan.className = 'llm-cache-meta';
+		metaSpan.textContent = `${entry.nodes} ops`;
+		loadBtn.append(nameSpan, metaSpan);
+		loadBtn.addEventListener('click', () => {
+			setSelectedPreset(null);
+			if (hfUrlInput) hfUrlInput.value = entry.repoId;
+			currentTrace = entry.trace || [];
+			currentVerification = entry.verification || null;
+			currentSkeletonText = JSON.stringify(entry.skeleton, null, 2);
+			renderTraceBox([
+				{ step: 'Cache', status: 'done', title: `Loaded ${entry.repoId} from browser cache`, detail: `${entry.nodes} ops · ${entry.edges} edges (cached locally)` },
+				...currentTrace.map((t) => ({ ...t, status: 'done' })),
+			]);
+			renderSkeleton(entry.skeleton);
+		});
+
+		const delBtn = document.createElement('button');
+		delBtn.type = 'button';
+		delBtn.className = 'llm-cache-del';
+		delBtn.title = `Remove ${entry.repoId} from cache`;
+		delBtn.textContent = '×';
+		delBtn.addEventListener('click', () => {
+			deleteCachedSkeleton(entry.repoId);
+			refreshCacheUI();
+		});
+		li.append(loadBtn, delBtn);
+		cacheList.append(li);
+	}
+}
+
+/* --- Skeleton Loading & HF Generation ---------------------------- */
+
+function validateSkeletonShape(skeleton) {
 	if (!skeleton || typeof skeleton !== 'object') throw new Error('Skeleton must be a JSON object.');
 	if (!skeleton.graph || !Array.isArray(skeleton.graph.nodes)) throw new Error('Skeleton is missing graph.nodes.');
 	if (!skeleton.tensors || typeof skeleton.tensors !== 'object') throw new Error('Skeleton is missing tensors.');
@@ -3202,146 +2850,409 @@ async function fetchSkeletonData(url) {
 	const response = await fetch(url, { cache: 'no-store' });
 	if (!response.ok) throw new Error(`Could not load ${url} (${response.status}).`);
 	const text = await response.text();
-	return { text, data: validateSkeleton(JSON.parse(text)) };
+	return { text, data: validateSkeletonShape(JSON.parse(text)) };
 }
 
-function previewSkeletonText(text) {
-	if (!skeletonInput) return;
-	skeletonInput.value = text;
-	skeletonInput.scrollTop = 0;
-	skeletonInput.scrollLeft = 0;
+async function loadSampleSkeleton(url, label, activeBtn = null) {
+	setPanelStatus(`Loading ${label} skeleton…`);
+	const { text, data } = await fetchSkeletonData(url);
+	setSelectedPreset(activeBtn);
+	currentSkeletonText = text;
+	currentVerification = null;
+	currentTrace = [
+		{
+			step: 'Sample',
+			status: 'done',
+			title: `Loaded built-in ${label} skeleton`,
+			detail: `Source: ${url} (${data.graph.nodes.length} ops, ${data.graph.edges.length} edges).`,
+			fields: {
+				url,
+				model: data.model?.name || label,
+				architecture: data.model?.architecture || '—',
+				layers: data.model?.config?.num_hidden_layers || data.model?.config?.n_layer || '—',
+			},
+		},
+	];
+	renderTraceBox(currentTrace);
+	renderSkeleton(data);
 }
 
-async function loadSkeletonSource(source, label = 'skeleton') {
+async function loadCustomSkeletonSource(source) {
 	const text = String(source || '').trim();
 	if (!text) throw new Error('Paste a skeleton JSON object or URL first.');
-	setPanelStatus(`Loading ${label}…`);
+	setPanelStatus('Loading custom skeleton…');
 	let skeleton;
 	let raw = text;
 	if (text.startsWith('{')) {
-		skeleton = validateSkeleton(JSON.parse(text));
+		skeleton = validateSkeletonShape(JSON.parse(text));
 	} else {
 		const loaded = await fetchSkeletonData(text);
 		skeleton = loaded.data;
 		raw = loaded.text;
 	}
-	previewSkeletonText(raw);
+	setSelectedPreset(null);
+	currentSkeletonText = raw;
+	currentVerification = null;
+	currentTrace = [
+		{
+			step: 'Custom',
+			status: 'done',
+			title: 'Loaded custom skeleton JSON',
+			detail: `${skeleton.model?.name || 'Custom model'} (${skeleton.graph.nodes.length} ops, ${skeleton.graph.edges.length} edges).`,
+		},
+	];
+	renderTraceBox(currentTrace);
 	renderSkeleton(skeleton);
-	return skeleton;
 }
 
-async function loadSampleSkeleton(url, label) {
-	setPanelStatus(`Loading ${label} skeleton…`);
-	const { text, data } = await fetchSkeletonData(url);
-	previewSkeletonText(text);
-	renderSkeleton(data);
-}
-
-if (nanoSampleButton) {
-	nanoSampleButton.addEventListener('click', async () => {
-		nanoSampleButton.disabled = true;
-		try {
-			await loadSampleSkeleton(NANO_SKELETON_URL, 'nano-gpt');
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not load the nano-gpt skeleton.', true);
-		} finally {
-			nanoSampleButton.disabled = false;
-		}
-	});
-}
-
-if (gemmaSampleButton) {
-	gemmaSampleButton.addEventListener('click', async () => {
-		gemmaSampleButton.disabled = true;
-		try {
-			await loadSampleSkeleton(GEMMA_SKELETON_URL, 'Gemma 4');
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not load the Gemma 4 skeleton.', true);
-		} finally {
-			gemmaSampleButton.disabled = false;
-		}
-	});
-}
-
-if (deepseekSampleButton) {
-	deepseekSampleButton.addEventListener('click', async () => {
-		deepseekSampleButton.disabled = true;
-		try {
-			await loadSampleSkeleton(DEEPSEEK_SKELETON_URL, 'DeepSeek V4.1');
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not load the DeepSeek V4.1 skeleton.', true);
-		} finally {
-			deepseekSampleButton.disabled = false;
-		}
-	});
-}
-
-if (renderSkeletonButton) {
-	renderSkeletonButton.addEventListener('click', async () => {
-		renderSkeletonButton.disabled = true;
-		try {
-			await loadSkeletonSource(skeletonInput ? skeletonInput.value : '', 'skeleton');
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not load this skeleton.', true);
-		} finally {
-			renderSkeletonButton.disabled = false;
-		}
-	});
-}
-
-if (openSkeletonButton && skeletonFileInput) {
-	openSkeletonButton.addEventListener('click', () => skeletonFileInput.click());
-	skeletonFileInput.addEventListener('change', async () => {
-		const file = skeletonFileInput.files && skeletonFileInput.files[0];
-		if (!file) return;
-		openSkeletonButton.disabled = true;
-		try {
-			const text = await file.text();
-			setPanelStatus(`Loading ${file.name}…`);
-			const skeleton = validateSkeleton(JSON.parse(text));
-			previewSkeletonText(text);
-			renderSkeleton(skeleton);
-		} catch (error) {
-			console.error(error);
-			setPanelStatus(error && error.message ? error.message : 'Could not read this skeleton file.', true);
-		} finally {
-			openSkeletonButton.disabled = false;
-			skeletonFileInput.value = '';
-		}
-	});
-}
-
-function cull3DLabels(now) {
-	const labels = stage.querySelectorAll('.llm-label');
-	if (!branchView3D) {
-		for (const label of labels) label.classList.remove('llm-label--culled');
+async function runHfGeneration(rawUrl) {
+	const trimmed = String(rawUrl || '').trim();
+	if (!trimmed) {
+		setPanelStatus('Enter a Hugging Face model URL or org/model first.', true);
 		return;
 	}
-	if (now - lastLabelCull < 100) return;
-	lastLabelCull = now;
-	const entries = [...labels]
-		.filter((label) => label.offsetParent !== null)
-		.map((label, index) => ({
-			label,
-			index,
-			priority: label.classList.contains('llm-label--flow-active') ? 100 :
-				(label.classList.contains('llm-label--section') ? 50 :
-					(label.classList.contains('llm-label--weight') ? 20 : 30)),
-		}))
-		.sort((a, b) => (b.priority - a.priority) || (a.index - b.index));
-	const occupied = [];
-	for (const entry of entries) {
-		const rect = entry.label.getBoundingClientRect();
-		const overlaps = occupied.some((other) => !(
-			rect.right < other.left - 2 || rect.left > other.right + 2 ||
-			rect.bottom < other.top - 2 || rect.top > other.bottom + 2
-		));
-		entry.label.classList.toggle('llm-label--culled', overlaps);
-		if (!overlaps) occupied.push(rect);
+	// Check browser cache first for instant load (user can clear cache to regenerate)
+	const liveSteps = [];
+	const pushStep = (entry) => {
+		const idx = liveSteps.findIndex((s) => s.step === entry.step && s.status === 'running');
+		if (idx >= 0) liveSteps[idx] = entry;
+		else liveSteps.push(entry);
+		renderTraceBox(liveSteps);
+	};
+
+	if (hfGenerateButton) {
+		hfGenerateButton.disabled = true;
+		hfGenerateButton.textContent = 'Generating…';
+	}
+	setPanelStatus('Fetching Hugging Face metadata & running Python generator…');
+	try {
+		const result = await generateFromHuggingFace(trimmed, pushStep);
+		currentTrace = result.trace.map((t) => ({ ...t, status: 'done' }));
+		currentVerification = result.verification;
+		currentSkeletonText = result.text;
+		renderTraceBox(currentTrace);
+		saveCachedSkeleton(result);
+		refreshCacheUI();
+		setSelectedPreset(null);
+		renderSkeleton(result.skeleton);
+	} catch (error) {
+		console.error(error);
+		const msg = error && error.message ? error.message : 'Could not generate skeleton from Hugging Face URL.';
+		pushStep({ step: 'Error', status: 'error', title: 'Generation failed', detail: msg });
+		currentTrace = [...liveSteps];
+		setPanelStatus(msg, true);
+	} finally {
+		if (hfGenerateButton) {
+			hfGenerateButton.disabled = false;
+			hfGenerateButton.textContent = 'Generate';
+		}
+	}
+}
+
+/* --- Event Wiring ------------------------------------------------ */
+
+function setPanelCollapsed(collapsed) {
+	if (!panel || !panelToggle) return;
+	panel.classList.toggle('is-collapsed', collapsed);
+	panelToggle.setAttribute('aria-expanded', String(!collapsed));
+	const label = collapsed ? 'Expand control panel' : 'Minimize control panel';
+	panelToggle.setAttribute('aria-label', label);
+	panelToggle.title = label;
+	if (panelToggleIcon) panelToggleIcon.textContent = collapsed ? '›' : '‹';
+	window.setTimeout(resize, 240);
+}
+
+panelToggle?.addEventListener('click', () => setPanelCollapsed(!panel.classList.contains('is-collapsed')));
+if (window.matchMedia('(max-width: 800px)').matches) setPanelCollapsed(true);
+
+resetButton?.addEventListener('click', resetView);
+
+headToggleButton?.addEventListener('click', () => {
+	expandAllHeads = !expandAllHeads;
+	if (currentSkeleton) renderSkeleton(currentSkeleton);
+});
+
+branch3DButton?.addEventListener('click', () => {
+	branchView3D = !branchView3D;
+	if (branch3DButton) branch3DButton.textContent = branchView3D ? 'Flat layout' : '3D branches';
+	if (currentSkeleton) renderSkeleton(currentSkeleton);
+});
+
+flowToggleButton?.addEventListener('click', () => {
+	if (flowRunning) pauseFlow();
+	else startFlow();
+});
+
+flowResetButton?.addEventListener('click', resetFlowVisuals);
+flowSpeedInput?.addEventListener('input', updateFlowSpeed);
+
+nanoSampleButton?.addEventListener('click', async () => {
+	nanoSampleButton.disabled = true;
+	try {
+		await loadSampleSkeleton(NANO_SKELETON_URL, 'nano-gpt', nanoSampleButton);
+	} catch (err) {
+		setPanelStatus(err?.message || 'Could not load nano-gpt.', true);
+	} finally {
+		nanoSampleButton.disabled = false;
+	}
+});
+
+gemmaSampleButton?.addEventListener('click', async () => {
+	gemmaSampleButton.disabled = true;
+	try {
+		await loadSampleSkeleton(GEMMA_SKELETON_URL, 'Gemma 4', gemmaSampleButton);
+	} catch (err) {
+		setPanelStatus(err?.message || 'Could not load Gemma 4.', true);
+	} finally {
+		gemmaSampleButton.disabled = false;
+	}
+});
+
+deepseekSampleButton?.addEventListener('click', async () => {
+	deepseekSampleButton.disabled = true;
+	try {
+		await loadSampleSkeleton(DEEPSEEK_SKELETON_URL, 'DeepSeek V4.1', deepseekSampleButton);
+	} catch (err) {
+		setPanelStatus(err?.message || 'Could not load DeepSeek V4.1.', true);
+	} finally {
+		deepseekSampleButton.disabled = false;
+	}
+});
+
+mambaSampleButton?.addEventListener('click', async () => {
+	mambaSampleButton.disabled = true;
+	try {
+		await loadSampleSkeleton(MAMBA_SKELETON_URL, 'Mamba-2', mambaSampleButton);
+	} catch (err) {
+		setPanelStatus(err?.message || 'Could not load Mamba-2.', true);
+	} finally {
+		mambaSampleButton.disabled = false;
+	}
+});
+
+hfGenerateButton?.addEventListener('click', () => runHfGeneration(hfUrlInput?.value));
+hfUrlInput?.addEventListener('keydown', (e) => {
+	if (e.key === 'Enter') {
+		e.preventDefault();
+		runHfGeneration(hfUrlInput.value);
+	}
+});
+
+document.querySelectorAll('[data-hf-example]').forEach((btn) => {
+	btn.addEventListener('click', () => {
+		const repo = btn.getAttribute('data-hf-example');
+		if (hfUrlInput && repo) {
+			hfUrlInput.value = `https://huggingface.co/${repo}`;
+			runHfGeneration(hfUrlInput.value);
+		}
+	});
+});
+
+cacheClearBtn?.addEventListener('click', () => {
+	clearCachedSkeletons();
+	refreshCacheUI();
+});
+
+// JSON & Trace modal wiring
+viewJsonBtn?.addEventListener('click', () => openJsonModal('json'));
+openTraceModalBtn?.addEventListener('click', () => openJsonModal('trace'));
+downloadJsonBtn?.addEventListener('click', downloadCurrentSkeleton);
+modalDownloadBtn?.addEventListener('click', downloadCurrentSkeleton);
+tabJsonBtn?.addEventListener('click', () => switchJsonModalTab('json'));
+tabTraceBtn?.addEventListener('click', () => switchJsonModalTab('trace'));
+jsonModalClose?.addEventListener('click', () => { if (jsonModal) jsonModal.hidden = true; });
+jsonModal?.addEventListener('click', (e) => { if (e.target === jsonModal) jsonModal.hidden = true; });
+
+copyJsonBtn?.addEventListener('click', async () => {
+	try {
+		await navigator.clipboard.writeText(skeletonInput?.value || currentSkeletonText || '');
+		const old = copyJsonBtn.textContent;
+		copyJsonBtn.textContent = 'Copied!';
+		window.setTimeout(() => { copyJsonBtn.textContent = old; }, 1400);
+	} catch {
+		setPanelStatus('Could not copy to clipboard.', true);
+	}
+});
+
+renderSkeletonButton?.addEventListener('click', async () => {
+	renderSkeletonButton.disabled = true;
+	try {
+		await loadCustomSkeletonSource(skeletonInput?.value || '');
+		if (jsonModal) jsonModal.hidden = true;
+	} catch (err) {
+		setPanelStatus(err?.message || 'Invalid skeleton JSON.', true);
+	} finally {
+		renderSkeletonButton.disabled = false;
+	}
+});
+
+const triggerFileOpen = () => skeletonFileInput?.click();
+openSkeletonButton?.addEventListener('click', triggerFileOpen);
+modalOpenFileBtn?.addEventListener('click', triggerFileOpen);
+
+skeletonFileInput?.addEventListener('change', async () => {
+	const file = skeletonFileInput.files && skeletonFileInput.files[0];
+	if (!file) return;
+	try {
+		const text = await file.text();
+		await loadCustomSkeletonSource(text);
+		if (jsonModal) jsonModal.hidden = true;
+	} catch (err) {
+		setPanelStatus(err?.message || 'Could not read skeleton file.', true);
+	} finally {
+		skeletonFileInput.value = '';
+	}
+});
+
+// Verification modal wiring
+verifyBadge?.addEventListener('click', openVerifyModal);
+verifyModalClose?.addEventListener('click', () => { if (verifyModal) verifyModal.hidden = true; });
+verifyModal?.addEventListener('click', (e) => { if (e.target === verifyModal) verifyModal.hidden = true; });
+
+window.addEventListener('keydown', (e) => {
+	if (e.key === 'Escape') {
+		if (jsonModal && !jsonModal.hidden) jsonModal.hidden = true;
+		else if (verifyModal && !verifyModal.hidden) verifyModal.hidden = true;
+		else closeInspector();
+	}
+});
+
+/* --- Animation & Non-Hiding Label De-Overlapping ----------------- */
+
+function deoverlapLabels(now, force = false) {
+	if (!managedLabels.length) return;
+	if (!force && now - lastLabelPass < 55) return;
+	lastLabelPass = now;
+
+	const vpRect = stage.getBoundingClientRect();
+	if (!vpRect.width || !vpRect.height) return;
+
+	const items = [];
+	const fixedObstacles = [];
+	for (let i = 0; i < managedLabels.length; i++) {
+		const el = managedLabels[i];
+		if (el.offsetParent === null) continue;
+		const rect = el.getBoundingClientRect();
+		if (rect.width < 1 || rect.height < 1) continue;
+		// Skip off-screen labels without hiding them (just reset nudge)
+		if (
+			rect.right < vpRect.left - 80 || rect.left > vpRect.right + 80 ||
+			rect.bottom < vpRect.top - 80 || rect.top > vpRect.bottom + 80
+		) {
+			if (el._nudgeX || el._nudgeY) {
+				el._nudgeX = 0;
+				el._nudgeY = 0;
+				el.style.marginLeft = '';
+				el.style.marginTop = '';
+			}
+			continue;
+		}
+		if (!el._deoverlap) {
+			// Fixed badge (e.g. centered 'W' emblem on weight block): keep stationary, treat as obstacle!
+			fixedObstacles.push({
+				x: rect.left,
+				y: rect.top,
+				w: rect.width,
+				h: rect.height,
+			});
+			continue;
+		}
+		const baseL = rect.left - (el._nudgeX || 0);
+		const baseT = rect.top - (el._nudgeY || 0);
+		const priority = el.classList.contains('llm-label--flow-active') ? 100
+			: (el.classList.contains('llm-label--section') ? 60 : 30);
+		items.push({
+			el,
+			baseL,
+			baseT,
+			x: baseL,
+			y: baseT,
+			w: rect.width,
+			h: rect.height,
+			priority,
+			index: i,
+		});
+	}
+
+	if (!items.length) return;
+
+	// Higher priority first, then top-to-bottom, left-to-right
+	items.sort((a, b) => (b.priority - a.priority) || (a.baseT - b.baseT) || (a.baseL - b.baseL) || (a.index - b.index));
+
+	const padX = 3;
+	const padY = 2;
+	const maxDy = branchView3D ? 48 : 38;
+	const maxDx = branchView3D ? 62 : 48;
+	const placed = [...fixedObstacles];
+
+	const overlapsBox = (x, y, w, h, other) => !(
+		x + w + padX <= other.x ||
+		other.x + other.w + padX <= x ||
+		y + h + padY <= other.y ||
+		other.y + other.h + padY <= y
+	);
+
+	for (const item of items) {
+		let curX = item.x;
+		let curY = item.y;
+		for (let iter = 0; iter < 6; iter++) {
+			let hit = null;
+			for (let j = 0; j < placed.length; j++) {
+				if (overlapsBox(curX, curY, item.w, item.h, placed[j])) {
+					hit = placed[j];
+					break;
+				}
+			}
+			if (!hit) break;
+
+			// Compute candidate nudges: prefer small vertical push first, then horizontal, then diagonal escape
+			const upY = hit.y - item.h - padY;
+			const downY = hit.y + hit.h + padY;
+			const leftX = hit.x - item.w - padX;
+			const rightX = hit.x + hit.w + padX;
+
+			const candidates = [];
+			const pushCand = (cx, cy, weight) => {
+				if (Math.abs(cy - item.baseT) <= maxDy && Math.abs(cx - item.baseL) <= maxDx) {
+					const dist = Math.abs(cy - item.baseT) + Math.abs(cx - item.baseL) * 1.1;
+					candidates.push({ x: cx, y: cy, cost: dist + weight });
+				}
+			};
+			pushCand(curX, upY, 0);
+			pushCand(curX, downY, 0.5);
+			pushCand(leftX, curY, 3.5);
+			pushCand(rightX, curY, 3.5);
+			pushCand(leftX, upY, 5.0);
+			pushCand(rightX, upY, 5.0);
+			pushCand(leftX, downY, 5.5);
+			pushCand(rightX, downY, 5.5);
+			if (!candidates.length) break;
+
+			candidates.sort((a, b) => a.cost - b.cost);
+			// Prefer a candidate that causes zero new overlaps, else pick lowest-cost nudge
+			let chosen = candidates[0];
+			for (const cand of candidates) {
+				const clean = placed.every((p) => !overlapsBox(cand.x, cand.y, item.w, item.h, p));
+				if (clean) {
+					chosen = cand;
+					break;
+				}
+			}
+			curX = chosen.x;
+			curY = chosen.y;
+		}
+		item.x = curX;
+		item.y = curY;
+		placed.push(item);
+
+		const dx = Math.round(curX - item.baseL);
+		const dy = Math.round(curY - item.baseT);
+		if (dx !== (item.el._nudgeX || 0) || dy !== (item.el._nudgeY || 0)) {
+			item.el._nudgeX = dx;
+			item.el._nudgeY = dy;
+			item.el.style.marginLeft = dx ? `${dx}px` : '';
+			item.el.style.marginTop = dy ? `${dy}px` : '';
+		}
 	}
 }
 
@@ -3349,24 +3260,24 @@ function animate() {
 	controls.update();
 	updateFlowPulses(performance.now());
 	const distance = camera.position.distanceTo(controls.target);
-	const labelScale = THREE.MathUtils.clamp(initialDistance / distance, 0.35, 2.4);
+	const labelScale = THREE.MathUtils.clamp(initialDistance / distance, 0.55, 2.2);
 	if (Math.abs(labelScale - currentLabelScale) > 0.01) {
 		currentLabelScale = labelScale;
 		stage.style.setProperty('--label-scale', labelScale.toFixed(3));
 	}
 	renderer.render(scene, camera);
 	labelRenderer.render(scene, camera);
-	cull3DLabels(performance.now());
+	deoverlapLabels(performance.now());
 }
 
-let currentTheme = 'light';
+/* --- Theme Management -------------------------------------------- */
 
 function applyTheme(theme, rebuild = true) {
 	currentTheme = theme === 'dark' ? 'dark' : 'light';
 	const dark = currentTheme === 'dark';
 	document.body.classList.toggle('llm-dark', dark);
 	document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-	Object.assign(COLORS, THEME_COLORS[currentTheme]);
+	syncLightingForTheme();
 	if (themeToggle) {
 		const icon = themeToggle.querySelector('.llm-theme-toggle-icon');
 		const label = themeToggle.querySelector('.llm-theme-toggle-label');
@@ -3378,41 +3289,40 @@ function applyTheme(theme, rebuild = true) {
 	}
 	try {
 		localStorage.setItem('llm-theme', currentTheme);
-	} catch (error) {
-		// Local storage may be unavailable; the theme still applies for this session.
+	} catch {
+		// ignore storage errors
 	}
 	if (rebuild && currentSkeleton) renderSkeleton(currentSkeleton);
 }
 
-if (themeToggle) {
-	themeToggle.addEventListener('click', () => {
-		applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
-	});
-}
+themeToggle?.addEventListener('click', () => applyTheme(currentTheme === 'dark' ? 'light' : 'dark'));
 
 let savedTheme = 'dark';
 try {
 	const stored = localStorage.getItem('llm-theme');
 	if (stored === 'light' || stored === 'dark') savedTheme = stored;
-} catch (error) {
-	// Ignore storage access failures.
+} catch {
+	// ignore
 }
 applyTheme(savedTheme, false);
+
+/* --- Startup ----------------------------------------------------- */
 
 async function start() {
 	window.addEventListener('resize', resize);
 	if (typeof ResizeObserver !== 'undefined') {
 		new ResizeObserver(resize).observe(stage);
 	}
-	resetButton.disabled = false;
+	refreshCacheUI();
+	updateFlowSpeed();
 	renderer.setAnimationLoop(animate);
 	try {
-		await loadSampleSkeleton(NANO_SKELETON_URL, 'nano-gpt');
+		await loadSampleSkeleton(NANO_SKELETON_URL, 'nano-gpt', nanoSampleButton);
 		loading.classList.add('is-hidden');
 	} catch (error) {
 		console.error(error);
-		setPanelStatus(error && error.message ? error.message : 'Could not load the sample skeleton.', true);
-		loading.textContent = error && error.message ? `Could not load the sample skeleton: ${error.message}` : 'Could not load the sample skeleton.';
+		setPanelStatus(error?.message || 'Could not load the sample skeleton.', true);
+		loading.textContent = `Could not load the sample skeleton: ${error?.message || error}`;
 		loading.classList.add('is-error');
 	}
 }
