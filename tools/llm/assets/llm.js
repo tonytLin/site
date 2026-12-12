@@ -258,10 +258,6 @@ let edgeVisualsByNode = new Map();
 let sectionVisuals = { vision: [], audio: [] };
 let sectionColumnLabels = { vision: null, audio: null };
 let inspectedMesh = null;
-let lastLabelPass = 0;
-let lastDeoverlapKey = '';
-let lastMeasuredScale = 1;
-let managedLabels = [];
 let activeColumnsMap = new Map();
 
 /* --- Three.js Scene & Lighting ----------------------------------- */
@@ -379,17 +375,10 @@ function addLabel(text, x, y, z, options = {}) {
 		}
 	}
 
-	element._nudgeX = 0;
-	element._nudgeY = 0;
-	element._w = 0;
-	element._h = 0;
-	element._deoverlap = !options.weightBadge;
-
 	const label = new CSS2DObject(element);
 	label.position.set(x, y, z);
 	label.center.set(options.centerX ?? 0.5, options.centerY ?? 1);
 	modelGroup.add(label);
-	managedLabels.push({ el: element, labelObj: label });
 	return label;
 }
 
@@ -1392,9 +1381,6 @@ function clearScene() {
 	sectionVisuals = { vision: [], audio: [] };
 	sectionColumnLabels = { vision: null, audio: null };
 	flowHighlightedLayer = null;
-	lastLabelPass = 0;
-	lastDeoverlapKey = '';
-	lastMeasuredScale = 1;
 	flowNodeItems = new Map();
 	flowSteps = [];
 	flowIncoming = new Map();
@@ -1406,7 +1392,6 @@ function clearScene() {
 	scene.add(modelGroup);
 	blockMeshes.length = 0;
 	sectionLines.length = 0;
-	managedLabels = [];
 	activeColumnsMap = new Map();
 	labelRenderer.domElement.replaceChildren();
 	hovered = null;
@@ -2699,8 +2684,6 @@ function configureCamera() {
 	if (layerMapContainer) {
 		layerMapContainer.style.setProperty('--layer-map-scale', '1');
 	}
-	lastDeoverlapKey = '';
-	deoverlapLabels(performance.now(), true);
 }
 
 function resize() {
@@ -2979,8 +2962,6 @@ controls.addEventListener('start', () => {
 
 controls.addEventListener('end', () => {
 	isDragging = false;
-	lastDeoverlapKey = '';
-	deoverlapLabels(performance.now(), true);
 });
 
 /* --- Panel, Trace, Cache, Verification & Modals ------------------ */
@@ -3516,180 +3497,7 @@ window.addEventListener('keydown', (e) => {
 	}
 });
 
-/* --- Animation & Stable Non-Hiding Label De-Overlapping ---------- */
-
-const _projVec = new THREE.Vector3();
-
-function deoverlapLabels(now, force = false) {
-	if (!managedLabels.length) return;
-	const vpW = stage.clientWidth;
-	const vpH = stage.clientHeight;
-	if (!vpW || !vpH) return;
-
-	// Build stable camera + viewport state key so stationary frames skip DOM reads/writes completely
-	const camKey = [
-		camera.position.x.toFixed(2),
-		camera.position.y.toFixed(2),
-		camera.position.z.toFixed(2),
-		controls.target.x.toFixed(2),
-		controls.target.y.toFixed(2),
-		controls.target.z.toFixed(2),
-		currentLabelScale.toFixed(2),
-		vpW,
-		vpH,
-	].join('|');
-
-	if (!force && camKey === lastDeoverlapKey) return;
-	if (!force && now - lastLabelPass < 70) return;
-
-	lastLabelPass = now;
-	lastDeoverlapKey = camKey;
-
-	const scaleInvalid = Math.abs(currentLabelScale - lastMeasuredScale) > 0.025;
-	if (scaleInvalid) lastMeasuredScale = currentLabelScale;
-
-	const halfW = vpW / 2;
-	const halfH = vpH / 2;
-	const items = [];
-	const fixedObstacles = [];
-
-	for (let i = 0; i < managedLabels.length; i++) {
-		const entry = managedLabels[i];
-		const el = entry.el;
-		const labelObj = entry.labelObj;
-		if (!el || el.offsetParent === null) continue;
-
-		// Project exact 3D anchor independently of CSS marginLeft/marginTop nudges -> zero feedback oscillation!
-		_projVec.copy(labelObj.position).project(camera);
-		if (_projVec.z < -1 || _projVec.z > 1) continue;
-		const anchorX = (_projVec.x * 0.5 + 0.5) * vpW;
-		const anchorY = (-_projVec.y * 0.5 + 0.5) * vpH;
-
-		if (scaleInvalid || !el._w || !el._h) {
-			el._w = el.offsetWidth;
-			el._h = el.offsetHeight;
-		}
-		const w = el._w;
-		const h = el._h;
-		if (w < 1 || h < 1) continue;
-
-		// Convert CSS2DObject center (centerX, centerY) to top-left box in viewport px
-		const cx = labelObj.center ? labelObj.center.x : 0.5;
-		const cy = labelObj.center ? labelObj.center.y : 1.0;
-		const baseL = anchorX - w * cx;
-		const baseT = anchorY - h * cy;
-
-		if (baseL + w < -80 || baseL > halfW * 2 + 80 || baseT + h < -80 || baseT > halfH * 2 + 80) {
-			if (el._nudgeX || el._nudgeY) {
-				el._nudgeX = 0;
-				el._nudgeY = 0;
-				el.style.marginLeft = '';
-				el.style.marginTop = '';
-			}
-			continue;
-		}
-
-		if (!el._deoverlap) {
-			fixedObstacles.push({ x: baseL, y: baseT, w, h });
-			continue;
-		}
-
-		const priority = el.classList.contains('llm-label--flow-active') ? 100
-			: (el.classList.contains('llm-label--section') ? 60 : 30);
-		items.push({
-			el,
-			baseL,
-			baseT,
-			x: baseL,
-			y: baseT,
-			w,
-			h,
-			priority,
-			index: i,
-		});
-	}
-
-	if (!items.length) return;
-
-	// Deterministic order (priority then static creation index) prevents frame-to-frame swaps!
-	items.sort((a, b) => (b.priority - a.priority) || (a.index - b.index));
-
-	const padX = 3;
-	const padY = 2;
-	const maxDy = branchView3D ? 44 : 36;
-	const maxDx = branchView3D ? 56 : 46;
-	const placed = [...fixedObstacles];
-
-	const overlapsBox = (x, y, w, h, other) => !(
-		x + w + padX <= other.x ||
-		other.x + other.w + padX <= x ||
-		y + h + padY <= other.y ||
-		other.y + other.h + padY <= y
-	);
-
-	for (const item of items) {
-		let curX = item.x;
-		let curY = item.y;
-		for (let iter = 0; iter < 5; iter++) {
-			let hit = null;
-			for (let j = 0; j < placed.length; j++) {
-				if (overlapsBox(curX, curY, item.w, item.h, placed[j])) {
-					hit = placed[j];
-					break;
-				}
-			}
-			if (!hit) break;
-
-			const upY = hit.y - item.h - padY;
-			const downY = hit.y + hit.h + padY;
-			const leftX = hit.x - item.w - padX;
-			const rightX = hit.x + hit.w + padX;
-
-			const candidates = [];
-			const pushCand = (cx, cy, weight) => {
-				if (Math.abs(cy - item.baseT) <= maxDy && Math.abs(cx - item.baseL) <= maxDx) {
-					const dist = Math.abs(cy - item.baseT) + Math.abs(cx - item.baseL) * 1.1;
-					candidates.push({ x: cx, y: cy, cost: dist + weight });
-				}
-			};
-			pushCand(curX, upY, 0);
-			pushCand(curX, downY, 0.5);
-			pushCand(leftX, curY, 3.5);
-			pushCand(rightX, curY, 3.5);
-			pushCand(leftX, upY, 5.0);
-			pushCand(rightX, upY, 5.0);
-			pushCand(leftX, downY, 5.5);
-			pushCand(rightX, downY, 5.5);
-			if (!candidates.length) break;
-
-			candidates.sort((a, b) => a.cost - b.cost);
-			let chosen = candidates[0];
-			for (const cand of candidates) {
-				if (placed.every((p) => !overlapsBox(cand.x, cand.y, item.w, item.h, p))) {
-					chosen = cand;
-					break;
-				}
-			}
-			curX = chosen.x;
-			curY = chosen.y;
-		}
-		item.x = curX;
-		item.y = curY;
-		placed.push(item);
-
-		const dx = Math.round(curX - item.baseL);
-		const dy = Math.round(curY - item.baseT);
-		const prevDx = item.el._nudgeX || 0;
-		const prevDy = item.el._nudgeY || 0;
-		// Deadband hysteresis keeps labels rock-steady with zero micro-jitter
-		if (Math.abs(dx - prevDx) >= 3 || Math.abs(dy - prevDy) >= 3) {
-			item.el._nudgeX = dx;
-			item.el._nudgeY = dy;
-			item.el.style.marginLeft = dx ? `${dx}px` : '';
-			item.el.style.marginTop = dy ? `${dy}px` : '';
-		}
-	}
-}
+/* --- Animation Loop ---------------------------------------------- */
 
 function animate() {
 	controls.update();
@@ -3709,7 +3517,6 @@ function animate() {
 	}
 	renderer.render(scene, camera);
 	labelRenderer.render(scene, camera);
-	deoverlapLabels(performance.now());
 }
 
 /* --- Theme Management -------------------------------------------- */

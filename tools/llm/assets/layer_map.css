@@ -92,7 +92,7 @@
 
 .llm-layer-map-world{
 	pointer-events: none;
-	z-index: 15;
+	z-index: 9999 !important;
 }
 
 .llm-layer-map.is-world-anchored{
