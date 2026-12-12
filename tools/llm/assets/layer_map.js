@@ -252,16 +252,47 @@ function populatePopover(popover, entry, total, meta, hasSelectHandler) {
 function positionPopover(container, popover, tile) {
 	const containerRect = container.getBoundingClientRect();
 	const tileRect = tile.getBoundingClientRect();
+	const layoutWidth = container.offsetWidth;
+	const scale = layoutWidth > 0 ? (containerRect.width / layoutWidth) : 1;
+	const safeScale = Number.isFinite(scale) && scale > 0.05 ? scale : 1;
+	const containerWidth = layoutWidth || (containerRect.width / safeScale);
 	const popWidth = popover.offsetWidth || 180;
-	const tileCenterX = tileRect.left - containerRect.left + tileRect.width / 2;
-	if (popWidth >= containerRect.width - 12) {
-		popover.style.left = `${(containerRect.width - popWidth) / 2}px`;
+	const tileCenterX = (tileRect.left - containerRect.left + tileRect.width / 2) / safeScale;
+	if (popWidth >= containerWidth - 12) {
+		popover.style.left = `${(containerWidth - popWidth) / 2}px`;
 		return;
 	}
 	const minLeft = 6;
-	const maxLeft = containerRect.width - popWidth - 6;
+	const maxLeft = containerWidth - popWidth - 6;
 	const clampedLeft = Math.min(maxLeft, Math.max(minLeft, tileCenterX - popWidth / 2));
 	popover.style.left = `${clampedLeft}px`;
+}
+
+function applyPinButtonState(btn, pinned) {
+	if (!btn) return;
+	const isPinned = Boolean(pinned);
+	btn.classList.toggle('is-pinned', isPinned);
+	btn.setAttribute('aria-pressed', String(isPinned));
+	btn.textContent = isPinned ? 'Pinned' : 'Pin';
+	btn.title = isPinned
+		? 'Unpin layer map so it stays anchored above the diagram in world space'
+		: 'Pin layer map to top of screen so it follows camera movement';
+	btn.setAttribute(
+		'aria-label',
+		isPinned ? 'Unpin layer map back to world space' : 'Pin layer map to top of screen'
+	);
+}
+
+/**
+ * Update the Pin/Unpin toggle button state inside `container` without rebuilding the strip.
+ *
+ * @param {HTMLElement|null} container
+ * @param {boolean} pinned
+ */
+export function setLayerMapPinnedState(container, pinned) {
+	if (!container) return;
+	const btn = container.querySelector('.llm-lm-pin-btn');
+	applyPinButtonState(btn, pinned);
 }
 
 /**
@@ -270,7 +301,7 @@ function positionPopover(container, popover, tile) {
  *
  * @param {HTMLElement|null} container
  * @param {object|null} skeleton
- * @param {{ onSelectLayer?: (entry: object) => void }} [options]
+ * @param {{ onSelectLayer?: (entry: object) => void, onHide?: () => void, pinned?: boolean, onTogglePin?: () => void }} [options]
  */
 export function renderLayerMap(container, skeleton, options = {}) {
 	clearLayerMapHighlight();
@@ -344,7 +375,35 @@ export function renderLayerMap(container, skeleton, options = {}) {
 		legend.append(buildLegendSwatch('engram', 'Engram'));
 	}
 
-	header.append(titleGroup, legend);
+	const headerRight = document.createElement('div');
+	headerRight.className = 'llm-lm-header-right';
+	headerRight.append(legend);
+	if (typeof options.onTogglePin === 'function') {
+		const pinBtn = document.createElement('button');
+		pinBtn.type = 'button';
+		pinBtn.className = 'llm-lm-pin-btn';
+		applyPinButtonState(pinBtn, Boolean(options.pinned));
+		pinBtn.addEventListener('click', (e) => {
+			e.stopPropagation();
+			options.onTogglePin();
+		});
+		headerRight.append(pinBtn);
+	}
+	if (typeof options.onHide === 'function') {
+		const hideBtn = document.createElement('button');
+		hideBtn.type = 'button';
+		hideBtn.className = 'llm-lm-hide-btn';
+		hideBtn.title = 'Hide layer forward-order map';
+		hideBtn.setAttribute('aria-label', 'Hide layer forward-order map');
+		hideBtn.textContent = '×';
+		hideBtn.addEventListener('click', (e) => {
+			e.stopPropagation();
+			options.onHide();
+		});
+		headerRight.append(hideBtn);
+	}
+
+	header.append(titleGroup, headerRight);
 
 	// --- Pipeline Track -----------------------------------------------
 	const track = document.createElement('div');
@@ -505,5 +564,26 @@ export function clearLayerMapHighlight() {
 	if (activeFlowGroup) {
 		activeFlowGroup.classList.remove('is-group-active');
 		activeFlowGroup = null;
+	}
+}
+
+/**
+ * Visually dim skipped modality badges (Vision / Audio) when toggled off.
+ */
+export function setLayerMapModalities(container, { vision = true, audio = true } = {}) {
+	if (!container) return;
+	const visBadge = container.querySelector('.llm-lm-badge--vision');
+	if (visBadge) {
+		visBadge.classList.toggle('is-skipped', !vision);
+		visBadge.title = vision
+			? 'Vision encoder branch runs concurrently with text embedding'
+			: 'Vision encoder skipped (no image/video input in prompt)';
+	}
+	const audBadge = container.querySelector('.llm-lm-badge--audio');
+	if (audBadge) {
+		audBadge.classList.toggle('is-skipped', !audio);
+		audBadge.title = audio
+			? 'Audio encoder branch runs concurrently with text embedding'
+			: 'Audio encoder skipped (no audio input in prompt)';
 	}
 }

@@ -136,6 +136,21 @@
 									<!-- Data-flow playback (moved here near Flow speed) -->
 									<section class="llm-panel-section llm-flow-section" aria-label="Data flow playback">
 										<span class="llm-panel-label">Data-flow playback</span>
+
+										<!-- Multimodal input routing controls (shown for models with Vision/Audio) -->
+										<div class="llm-modality-controls" id="llm-modality-section" hidden>
+											<div class="llm-section-head">
+												<span class="llm-panel-sublabel">Active prompt inputs</span>
+												<button class="llm-link-btn" id="llm-open-mm-guide" type="button">How it works?</button>
+											</div>
+											<div class="llm-modality-pills">
+												<span class="llm-mod-pill llm-mod-pill--text is-active" title="Text tokens always enter through Token Embedding">✓ Text</span>
+												<button class="llm-mod-pill llm-mod-pill--vision is-active" id="llm-mod-vision" type="button" aria-pressed="true" hidden>✓ Image / Video</button>
+												<button class="llm-mod-pill llm-mod-pill--audio is-active" id="llm-mod-audio" type="button" aria-pressed="true" hidden>✓ Audio</button>
+											</div>
+											<p class="llm-modality-note" id="llm-modality-note"></p>
+										</div>
+
 										<div class="llm-flow-controls">
 											<button class="llm-panel-button llm-flow-play-btn" id="llm-flow-toggle" type="button">▶ Play flow</button>
 											<button class="llm-panel-button llm-panel-button--secondary llm-flow-reset-btn" id="llm-flow-reset" type="button" title="Reset flow highlight">Reset</button>
@@ -175,7 +190,9 @@
 								<div class="llm-viewport-controls">
 									<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
 									<button class="llm-reset" id="llm-head-toggle" type="button" hidden>Expand all heads</button>
+									<button class="llm-reset" id="llm-scale-toggle" type="button" title="Toggle logarithmic vs proportional tensor/weight sizing">Scale: Log</button>
 									<button class="llm-reset" id="llm-3d-toggle" type="button">3D branches</button>
+									<button class="llm-reset" id="llm-layermap-toggle" type="button" hidden>Hide layer map</button>
 								</div>
 
 								<!-- Compact hover tooltip (with KaTeX formula) -->
@@ -207,27 +224,29 @@
 
 								<div class="llm-flow-status" id="llm-flow-status" hidden></div>
 
-								<div class="llm-credit">
-									Inspired by <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">Brendan Bycroft’s LLM Visualization</a>
-								</div>
-
-								<div class="llm-legend llm-skeleton-legend" aria-label="Skeleton section legend">
-									<span data-legend-section="vision" hidden><i class="llm-dot llm-dot--vision"></i>Vision</span>
-									<span data-legend-section="audio" hidden><i class="llm-dot llm-dot--audio"></i>Audio</span>
-									<span><i class="llm-dot llm-dot--embedding"></i>Embedding</span>
-									<span data-legend-section="encoder" hidden><i class="llm-dot llm-dot--encoder"></i>Encoder</span>
-									<span data-legend-section="ssm" hidden><i class="llm-dot llm-dot--ssm"></i>SSM</span>
-									<span><i class="llm-dot llm-dot--attention"></i>Attention</span>
-									<span><i class="llm-dot llm-dot--mlp"></i>MLP</span>
-									<span><i class="llm-dot llm-dot--output"></i>Output</span>
-									<span><i class="llm-dot llm-dot--weight"></i>Fixed weights</span>
-									<span><i class="llm-dot llm-dot--residual"></i>Residual</span>
-									<span><i class="llm-dot llm-dot--shared-kv"></i>Shared KV</span>
-								</div>
-
-								<div class="llm-hint">
-									<span class="llm-hint-desktop">Click block to inspect · Drag to pan · Middle-drag to rotate · Scroll to zoom</span>
-									<span class="llm-hint-mobile">Tap block to inspect · Drag to pan · Pinch to zoom</span>
+								<div class="llm-viewport-footer">
+									<div class="llm-legend llm-skeleton-legend" aria-label="Skeleton section legend">
+										<span data-legend-section="vision" hidden><i class="llm-dot llm-dot--vision"></i>Vision</span>
+										<span data-legend-section="audio" hidden><i class="llm-dot llm-dot--audio"></i>Audio</span>
+										<span><i class="llm-dot llm-dot--embedding"></i>Embedding</span>
+										<span data-legend-section="encoder" hidden><i class="llm-dot llm-dot--encoder"></i>Encoder</span>
+										<span data-legend-section="ssm" hidden><i class="llm-dot llm-dot--ssm"></i>SSM</span>
+										<span><i class="llm-dot llm-dot--attention"></i>Attention</span>
+										<span><i class="llm-dot llm-dot--mlp"></i>MLP</span>
+										<span><i class="llm-dot llm-dot--output"></i>Output</span>
+										<span><i class="llm-dot llm-dot--weight"></i>Fixed weights</span>
+										<span><i class="llm-dot llm-dot--residual"></i>Residual</span>
+										<span><i class="llm-dot llm-dot--shared-kv"></i>Shared KV</span>
+									</div>
+									<div class="llm-footer-meta">
+										<div class="llm-credit">
+											Inspired by <a href="https://bbycroft.net/llm" target="_blank" rel="noopener">Brendan Bycroft’s LLM Visualization</a>
+										</div>
+										<div class="llm-hint">
+											<span class="llm-hint-desktop">Click block to inspect · Drag to pan · Middle-drag to rotate · Scroll to zoom</span>
+											<span class="llm-hint-mobile">Tap block to inspect · Drag to pan · Pinch to zoom</span>
+										</div>
+									</div>
 								</div>
 
 								<noscript>
@@ -286,6 +305,37 @@
 				<div class="llm-modal-pane">
 					<div class="llm-verify-summary" id="llm-verify-summary"></div>
 					<div class="llm-verify-checks" id="llm-verify-checks"></div>
+				</div>
+			</div>
+		</div>
+
+		<!-- Modal: Multimodal Data-Flow Guide -->
+		<div class="llm-modal-backdrop" id="llm-mm-guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="llm-mm-guide-title">
+			<div class="llm-modal llm-modal--narrow">
+				<div class="llm-modal-header">
+					<div>
+						<span class="llm-panel-kicker">Multimodal Architecture Guide</span>
+						<h2 class="llm-modal-title" id="llm-mm-guide-title">How Vision, Audio &amp; Generation Fit Into Inference</h2>
+					</div>
+					<button class="llm-inspector-close" id="llm-mm-guide-close" type="button" aria-label="Close modal">×</button>
+				</div>
+				<div class="llm-modal-pane llm-guide-body">
+					<div class="llm-guide-card">
+						<h4>1. How does the model know when to run Vision or Audio?</h4>
+						<p>Before the forward pass starts, the prompt preprocessor checks which media attachments are present and inserts placeholder tokens (like <code>&lt;image&gt;</code> or <code>&lt;audio&gt;</code>). If your prompt is <strong>text-only</strong>, the Vision and Audio encoders are <strong>completely skipped (0 FLOPs)</strong>. Try toggling <em>Image / Video</em> or <em>Audio</em> off in the left panel to see them dim out and get bypassed during flow playback.</p>
+					</div>
+					<div class="llm-guide-card">
+						<h4>2. Do encoders run concurrently, and does Merge wait for them?</h4>
+						<p><strong>Yes!</strong> During prefill, Token Embedding, Vision Encoder, and Audio Encoder are independent branches and can execute <strong>concurrently in parallel</strong>. <strong>Modality Merge</strong> acts as a <strong>synchronization barrier</strong>: Token Embedding finishes almost instantly and waits until the slower Vision/Audio projectors finish producing vectors of width <code>d_llm</code>, then splices them into one unified sequence <code>[T_total, d_llm]</code> before Layer 1 can start.</p>
+					</div>
+					<div class="llm-guide-card">
+						<h4>3. Prefill vs. Autoregressive Decode</h4>
+						<p>Encoders run <strong>only once during prefill</strong>. Their projected vectors flow through every decoder layer and get saved into the <strong>KV cache</strong>. While generating each reply word (decode), the encoders stay turned off — each new text token simply attends back to the cached image/video/audio Keys and Values.</p>
+					</div>
+					<div class="llm-guide-card">
+						<h4>4. What if a model generates images or audio?</h4>
+						<p>Models that output images or sound add a multimodal output pathway at the end of the decoder using one of two designs: <strong>(a) Discrete Codec Tokens</strong> — the LM head predicts special visual/audio codebook IDs that a separate VQ-VAE or audio codec decoder turns back into pixels/waveforms; or <strong>(b) Diffusion / Flow-Matching Head</strong> — the LLM outputs conditioning latents into a Diffusion Transformer (DiT) denoiser + VAE decoder to synthesize high-res images or video.</p>
+					</div>
 				</div>
 			</div>
 		</div>

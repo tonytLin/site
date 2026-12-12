@@ -7,6 +7,8 @@ import {
 	renderLayerMap,
 	highlightLayerMapTile,
 	clearLayerMapHighlight,
+	setLayerMapModalities,
+	setLayerMapPinnedState,
 } from './layer_map.js';
 import {
 	generateFromHuggingFace,
@@ -24,12 +26,21 @@ const loading = document.getElementById('llm-loading');
 const tooltip = document.getElementById('llm-tooltip');
 const resetButton = document.getElementById('llm-reset');
 const headToggleButton = document.getElementById('llm-head-toggle');
+const scaleToggleButton = document.getElementById('llm-scale-toggle');
 const branch3DButton = document.getElementById('llm-3d-toggle');
+const layerMapToggleButton = document.getElementById('llm-layermap-toggle');
 const flowToggleButton = document.getElementById('llm-flow-toggle');
 const flowResetButton = document.getElementById('llm-flow-reset');
 const flowSpeedInput = document.getElementById('llm-flow-speed');
 const flowSpeedVal = document.getElementById('llm-flow-speed-val');
 const flowStatus = document.getElementById('llm-flow-status');
+const modalitySection = document.getElementById('llm-modality-section');
+const modVisionBtn = document.getElementById('llm-mod-vision');
+const modAudioBtn = document.getElementById('llm-mod-audio');
+const modalityNote = document.getElementById('llm-modality-note');
+const openMmGuideBtn = document.getElementById('llm-open-mm-guide');
+const mmGuideModal = document.getElementById('llm-mm-guide-modal');
+const mmGuideClose = document.getElementById('llm-mm-guide-close');
 const modelCard = document.getElementById('llm-model-card');
 const layerMapContainer = document.getElementById('llm-layer-map');
 const headStack = stage ? stage.querySelector('.llm-head-stack') : null;
@@ -219,6 +230,15 @@ let currentVerification = null;
 let currentTrace = [];
 let expandAllHeads = false;
 let branchView3D = false;
+let blockScaleMode = 'log';
+let layerMapHidden = false;
+let layerMapPinned = false;
+let hasLayerSchedule = false;
+let layerMapWorldObj = null;
+const layerMapAnchorPos = new THREE.Vector3(0, 11.5, 1.2);
+let currentLayerMapScale = 1;
+let activeModalities = { vision: true, audio: true };
+let modelModalities = { vision: false, audio: false };
 
 let flowTimer = null;
 let flowRunning = false;
@@ -226,6 +246,7 @@ let flowPaused = false;
 let flowStep = 0;
 let flowSteps = [];
 let flowActiveItems = [];
+let flowWaitingItems = [];
 let flowDelay = 340;
 let flowHighlightedLayer = null;
 let flowLayerCount = 0;
@@ -234,8 +255,12 @@ let flowIncoming = new Map();
 let flowEdgeVisuals = new Map();
 let flowPulses = [];
 let edgeVisualsByNode = new Map();
+let sectionVisuals = { vision: [], audio: [] };
+let sectionColumnLabels = { vision: null, audio: null };
 let inspectedMesh = null;
 let lastLabelPass = 0;
+let lastDeoverlapKey = '';
+let lastMeasuredScale = 1;
 let managedLabels = [];
 let activeColumnsMap = new Map();
 
@@ -356,13 +381,15 @@ function addLabel(text, x, y, z, options = {}) {
 
 	element._nudgeX = 0;
 	element._nudgeY = 0;
+	element._w = 0;
+	element._h = 0;
 	element._deoverlap = !options.weightBadge;
 
 	const label = new CSS2DObject(element);
 	label.position.set(x, y, z);
 	label.center.set(options.centerX ?? 0.5, options.centerY ?? 1);
 	modelGroup.add(label);
-	managedLabels.push(element);
+	managedLabels.push({ el: element, labelObj: label });
 	return label;
 }
 
@@ -521,7 +548,7 @@ function addCleanArrow(points, opts = {}) {
 	modelGroup.add(head);
 
 	registerFlowEdge(flowKey, material, curve, fromId, toId);
-	return { curve, material };
+	return { curve, material, mesh: tube, head };
 }
 
 function addWeightArrow(weight, target) {
@@ -588,7 +615,9 @@ function deactivateFlowItem(item) {
 		if (item.flowBaseColor !== undefined) item.visualMaterial.color.setHex(item.flowBaseColor);
 	}
 	if (item.visualMesh) item.visualMesh.scale.setScalar(1);
-	if (item.labelObject) item.labelObject.element.classList.remove('llm-label--flow-active');
+	if (item.labelObject) {
+		item.labelObject.element.classList.remove('llm-label--flow-active', 'llm-label--flow-waiting');
+	}
 }
 
 function resetFlowVisuals() {
@@ -598,6 +627,7 @@ function resetFlowVisuals() {
 	resetFlowEdges();
 	restoreFlowLayerTile();
 	flowActiveItems = [];
+	flowWaitingItems = [];
 	flowStep = 0;
 	flowRunning = false;
 	flowPaused = false;
@@ -681,20 +711,96 @@ function buildFlowPlan(skeleton) {
 		return byAttention ? byAttention.layer : detailList[0]?.layer ?? 0;
 	};
 
-	const visionNodes = nodes
-		.filter((node) => node.section === 'vision' && node.layer < 0)
-		.map((node) => node.id);
-	for (const level of topoLevels(skeleton, visionNodes)) steps.push({ nodeIds: level, phase: 'vision' });
+	const mergeNode = nodes.find((n) => n.op === 'modality_merge');
+	if (mergeNode) {
+		const isPreMergeEmbed = (n) => {
+			if (n.section !== 'embedding' || n.layer >= 0 || n.id === mergeNode.id) return false;
+			// Any embedding node before modality_merge (e.g. token/pos lookup, embed.add)
+			return n.op !== 'expand_copies' && n.id !== 'embed.hc_expand';
+		};
+		const preEmbedIds = nodes.filter(isPreMergeEmbed).map((n) => n.id);
+		const postEmbedIds = nodes
+			.filter((n) => n.section === 'embedding' && n.layer < 0 && n.id !== mergeNode.id && !isPreMergeEmbed(n))
+			.map((n) => n.id);
 
-	const audioNodes = nodes
-		.filter((node) => node.section === 'audio' && node.layer < 0)
-		.map((node) => node.id);
-	for (const level of topoLevels(skeleton, audioNodes)) steps.push({ nodeIds: level, phase: 'audio' });
+		const branches = [];
+		const textLevels = topoLevels(skeleton, preEmbedIds);
+		if (textLevels.length) {
+			const lastLevel = textLevels[textLevels.length - 1];
+			branches.push({ name: 'Text', levels: textLevels, barrierId: lastLevel[lastLevel.length - 1] });
+		}
+		if (activeModalities.vision) {
+			const visIds = nodes.filter((n) => n.section === 'vision' && n.layer < 0).map((n) => n.id);
+			const visLevels = topoLevels(skeleton, visIds);
+			if (visLevels.length) {
+				const lastLevel = visLevels[visLevels.length - 1];
+				branches.push({ name: 'Vision', levels: visLevels, barrierId: lastLevel[lastLevel.length - 1] });
+			}
+		}
+		if (activeModalities.audio) {
+			const audIds = nodes.filter((n) => n.section === 'audio' && n.layer < 0).map((n) => n.id);
+			const audLevels = topoLevels(skeleton, audIds);
+			if (audLevels.length) {
+				const lastLevel = audLevels[audLevels.length - 1];
+				branches.push({ name: 'Audio', levels: audLevels, barrierId: lastLevel[lastLevel.length - 1] });
+			}
+		}
 
-	const embeddingNodes = nodes
-		.filter((node) => node.section === 'embedding' && node.layer < 0)
-		.map((node) => node.id);
-	for (const level of topoLevels(skeleton, embeddingNodes)) steps.push({ nodeIds: level, phase: 'embedding' });
+		const maxLen = Math.max(0, ...branches.map((b) => b.levels.length));
+		for (let i = 0; i < maxLen; i++) {
+			const stepNodes = [];
+			const runningNames = [];
+			const waitingNodeIds = [];
+			const waitingNames = [];
+			for (const b of branches) {
+				if (i < b.levels.length) {
+					stepNodes.push(...b.levels[i]);
+					runningNames.push(b.name);
+				} else {
+					waitingNodeIds.push(b.barrierId);
+					waitingNames.push(b.name);
+				}
+			}
+			if (stepNodes.length) {
+				steps.push({
+					nodeIds: stepNodes,
+					waitingNodeIds,
+					runningNames,
+					waitingNames,
+					phase: 'multimodal_parallel',
+				});
+			}
+		}
+
+		steps.push({
+			nodeIds: [mergeNode.id],
+			activeBranches: branches.map((b) => b.name),
+			skipIncomingFilter: [
+				...(!activeModalities.vision ? nodes.filter((n) => n.section === 'vision').map((n) => n.id) : []),
+				...(!activeModalities.audio ? nodes.filter((n) => n.section === 'audio').map((n) => n.id) : []),
+			],
+			phase: 'modality_merge',
+		});
+
+		for (const level of topoLevels(skeleton, postEmbedIds)) {
+			steps.push({ nodeIds: level, phase: 'embedding' });
+		}
+	} else {
+		const visionNodes = activeModalities.vision
+			? nodes.filter((node) => node.section === 'vision' && node.layer < 0).map((node) => node.id)
+			: [];
+		for (const level of topoLevels(skeleton, visionNodes)) steps.push({ nodeIds: level, phase: 'vision' });
+
+		const audioNodes = activeModalities.audio
+			? nodes.filter((node) => node.section === 'audio' && node.layer < 0).map((node) => node.id)
+			: [];
+		for (const level of topoLevels(skeleton, audioNodes)) steps.push({ nodeIds: level, phase: 'audio' });
+
+		const embeddingNodes = nodes
+			.filter((node) => node.section === 'embedding' && node.layer < 0)
+			.map((node) => node.id);
+		for (const level of topoLevels(skeleton, embeddingNodes)) steps.push({ nodeIds: level, phase: 'embedding' });
+	}
 
 	const encoderNodes = nodes
 		.filter((node) => node.section === 'encoder')
@@ -741,7 +847,7 @@ function spawnFlowPulse(curve) {
 	flowPulses.push({ curve, mesh, start: performance.now(), duration: Math.min(500, flowDelay * 1.15) });
 }
 
-function activateFlowNode(nodeId) {
+function activateFlowNode(nodeId, skippedSources = null) {
 	const item = flowNodeItems.get(nodeId);
 	if (!item) return;
 	const fl = palette().flow;
@@ -752,8 +858,15 @@ function activateFlowNode(nodeId) {
 		item.visualMaterial.emissiveIntensity = currentTheme === 'light' ? 0.35 : 0.85;
 	}
 	if (item.visualMesh) item.visualMesh.scale.setScalar(1.07);
-	if (item.labelObject) item.labelObject.element.classList.add('llm-label--flow-active');
+	if (item.labelObject) {
+		item.labelObject.element.classList.remove('llm-label--flow-waiting');
+		item.labelObject.element.classList.add('llm-label--flow-active');
+	}
 	for (const key of flowIncoming.get(nodeId) || []) {
+		if (skippedSources && skippedSources.size) {
+			const srcId = key.split('->')[0];
+			if (skippedSources.has(srcId)) continue;
+		}
 		const visuals = flowEdgeVisuals.get(key);
 		if (!visuals) continue;
 		for (const visual of visuals) {
@@ -763,6 +876,18 @@ function activateFlowNode(nodeId) {
 		const curve = visuals.find((v) => v.curve)?.curve;
 		if (curve) spawnFlowPulse(curve);
 	}
+}
+
+function activateWaitingFlowNode(nodeId) {
+	const item = flowNodeItems.get(nodeId);
+	if (!item) return;
+	if (item.visualMaterial) {
+		if (item.flowBaseColor === undefined) item.flowBaseColor = item.visualMaterial.color.getHex();
+		item.visualMaterial.color.setHex(0xf59e0b);
+		item.visualMaterial.emissive.setHex(0xd97706);
+		item.visualMaterial.emissiveIntensity = currentTheme === 'light' ? 0.3 : 0.72;
+	}
+	if (item.labelObject) item.labelObject.element.classList.add('llm-label--flow-waiting');
 }
 
 function flowStepForward() {
@@ -775,21 +900,38 @@ function flowStepForward() {
 		return;
 	}
 	for (const item of flowActiveItems) deactivateFlowItem(item);
+	for (const item of flowWaitingItems) deactivateFlowItem(item);
 	flowActiveItems = [];
+	flowWaitingItems = [];
 	resetFlowEdges();
 	clearFlowPulses();
 	const step = flowSteps[flowStep];
+	const skippedSet = step.skipIncomingFilter ? new Set(step.skipIncomingFilter) : null;
 	const labels = [];
 	for (const nodeId of step.nodeIds) {
-		activateFlowNode(nodeId);
+		activateFlowNode(nodeId, skippedSet);
 		const item = flowNodeItems.get(nodeId);
 		if (item) flowActiveItems.push(item);
 		if (item && item.node) labels.push(item.node.label);
+	}
+	for (const wId of step.waitingNodeIds || []) {
+		activateWaitingFlowNode(wId);
+		const wItem = flowNodeItems.get(wId);
+		if (wItem) flowWaitingItems.push(wItem);
 	}
 	if (Number.isFinite(step.actualLayer)) highlightFlowLayer(step.actualLayer);
 	const visibleLabels = labels.slice(0, 3).join(' · ') + (labels.length > 3 ? ` +${labels.length - 3}` : '');
 	if (Number.isFinite(step.actualLayer)) {
 		setFlowStatus(`Layer ${step.actualLayer + 1}/${flowLayerCount} · ${step.attention} · ${visibleLabels}`);
+	} else if (step.phase === 'multimodal_parallel') {
+		const runStr = (step.runningNames || []).join(' + ');
+		const waitStr = (step.waitingNames && step.waitingNames.length)
+			? ` (${step.waitingNames.join(' + ')} waiting at Merge)`
+			: '';
+		setFlowStatus(`Parallel prefill · ${runStr}${waitStr}`);
+	} else if (step.phase === 'modality_merge') {
+		const br = (step.activeBranches || ['Text']).join(' + ');
+		setFlowStatus(`Sync barrier · Merge combines ${br} → unified stream`);
 	} else if (step.phase === 'vision') {
 		setFlowStatus(`Vision encoder · ${visibleLabels}`);
 	} else if (step.phase === 'audio') {
@@ -872,7 +1014,27 @@ const HEAD_OPS = new Set([
 	'softmax', 'weighted_values', 'sparse_attention',
 ]);
 
-function skeletonBlockSize(shape) {
+function computeSizeScaleStats(skeleton) {
+	const counts = [];
+	const tensors = (skeleton && skeleton.tensors) || {};
+	for (const node of (skeleton && skeleton.graph && skeleton.graph.nodes) || []) {
+		const outInfo = tensors[node.output];
+		if (outInfo && Array.isArray(outInfo.shape) && outInfo.shape.length) {
+			counts.push(outInfo.shape.reduce((a, b) => a * Math.max(1, b), 1));
+		}
+		const wId = node.attrs && node.attrs.weight;
+		const wInfo = wId ? tensors[wId] : null;
+		if (wInfo && Array.isArray(wInfo.shape) && wInfo.shape.length) {
+			counts.push(wInfo.shape.reduce((a, b) => a * Math.max(1, b), 1));
+		}
+	}
+	if (!counts.length) return { medianElems: 20480 };
+	counts.sort((a, b) => a - b);
+	const mid = counts[Math.floor(counts.length / 2)];
+	return { medianElems: Math.max(256, mid) };
+}
+
+function skeletonBlockSize(shape, sizeStats = null) {
 	const dims = Array.isArray(shape) && shape.length ? shape : [1];
 	let rows;
 	let cols;
@@ -888,6 +1050,16 @@ function skeletonBlockSize(shape) {
 	}
 	rows = Math.max(1, rows);
 	cols = Math.max(1, cols);
+	if (blockScaleMode === 'relative' && sizeStats) {
+		const elems = rows * cols;
+		const relArea = elems / Math.max(1, sizeStats.medianElems);
+		// True square-root area scaling relative to the median tensor in the model, softly bounded so the graph stays navigable
+		const baseArea = 20.0 * THREE.MathUtils.clamp(relArea, 0.14, 52.0);
+		const aspect = THREE.MathUtils.clamp(Math.pow(cols / rows, 0.34), 0.55, 2.5);
+		const w = THREE.MathUtils.clamp(Math.sqrt(baseArea * aspect), 2.1, 32.0);
+		const h = THREE.MathUtils.clamp(Math.sqrt(baseArea / aspect), 1.4, 18.0);
+		return { w, h };
+	}
 	return {
 		w: THREE.MathUtils.clamp(3.4 + Math.log2(cols + 1) * 1.0, 4.2, 9.2),
 		h: THREE.MathUtils.clamp(2.0 + Math.log2(rows + 1) * 0.95, 2.3, 6.2),
@@ -1205,15 +1377,30 @@ function clearScene() {
 	stopFlowTimer();
 	clearFlowPulses();
 	clearLayerMapHighlight();
+	// Rescue #llm-layer-map before labelRenderer.domElement.replaceChildren() clears world labels
+	if (layerMapContainer && headStack && layerMapContainer.parentElement !== headStack) {
+		headStack.appendChild(layerMapContainer);
+	}
+	if (layerMapContainer) {
+		layerMapContainer.classList.remove('is-world-anchored');
+		layerMapContainer.style.removeProperty('--layer-map-scale');
+	}
+	layerMapWorldObj = null;
+	currentLayerMapScale = 1;
 	flowEdgeVisuals.clear();
 	edgeVisualsByNode.clear();
+	sectionVisuals = { vision: [], audio: [] };
+	sectionColumnLabels = { vision: null, audio: null };
 	flowHighlightedLayer = null;
 	lastLabelPass = 0;
+	lastDeoverlapKey = '';
+	lastMeasuredScale = 1;
 	flowNodeItems = new Map();
 	flowSteps = [];
 	flowIncoming = new Map();
 	flowLayerCount = 0;
 	flowActiveItems = [];
+	flowWaitingItems = [];
 	scene.remove(modelGroup);
 	modelGroup = new THREE.Group();
 	scene.add(modelGroup);
@@ -1357,10 +1544,12 @@ function renderSkeleton(skeleton) {
 
 	const nodeItems = new Map();
 	const weightItems = new Map();
-	const columnGap = branchView3D ? 42 : 28;
-	const rankGap = branchView3D ? 10.6 : 9.0;
-	const labelSpace = branchView3D ? 3.5 : 3.4;
-	const itemGap = branchView3D ? 3.4 : 7.4;
+	const sizeStats = computeSizeScaleStats(skeleton);
+	const scaleRelBoost = blockScaleMode === 'relative' ? 1.15 : 1.0;
+	const columnGap = branchView3D ? 54 : Math.round(28 * scaleRelBoost);
+	const rankGap = branchView3D ? 12.6 : Math.round(9.0 * scaleRelBoost);
+	const labelSpace = branchView3D ? 4.2 : 3.4;
+	const itemGap = branchView3D ? 4.4 : Math.round(7.4 * scaleRelBoost);
 	const headerHeight = 5.4;
 
 	// Layout each column via Sugiyama rank + barycenter crossing minimization
@@ -1478,7 +1667,7 @@ function renderSkeleton(skeleton) {
 				const outputInfo = skeleton.tensors[node.output];
 				if (!outputInfo) continue;
 				const headInfo = skeletonHeadInfo(node, outputInfo.shape);
-				const size = skeletonBlockSize(headInfo ? headInfo.faceShape : outputInfo.shape);
+				const size = skeletonBlockSize(headInfo ? headInfo.faceShape : outputInfo.shape, sizeStats);
 				const shortLabel = skeletonShortLabel(node) + (headInfo ? ` ×${headInfo.heads}` : '');
 				const main = {
 					kind: 'node',
@@ -1490,7 +1679,7 @@ function renderSkeleton(skeleton) {
 					name: node.label,
 					w: size.w,
 					h: size.h,
-					slotW: Math.max(size.w, Math.min(28, shortLabel.length * 1.85 + 2.8)),
+					slotW: Math.max(size.w, Math.min(34, shortLabel.length * 1.85 + 2.8)),
 					kindClass: 'processed',
 					columnKey: meta.key,
 					rank,
@@ -1498,7 +1687,8 @@ function renderSkeleton(skeleton) {
 				const weightId = node.attrs && node.attrs.weight;
 				if (weightId && skeleton.tensors[weightId]) {
 					const weightInfo = skeleton.tensors[weightId];
-					const weightSize = skeletonBlockSize(weightInfo.shape);
+					const weightSize = skeletonBlockSize(weightInfo.shape, sizeStats);
+					const weightFactor = blockScaleMode === 'relative' ? 1.0 : 0.78;
 					const weight = {
 						kind: 'weight',
 						node,
@@ -1506,9 +1696,9 @@ function renderSkeleton(skeleton) {
 						tensorInfo: weightInfo,
 						label: 'W',
 						name: `${node.label} weight`,
-						w: Math.max(3.2, weightSize.w * 0.78),
-						h: Math.max(2.0, weightSize.h * 0.78),
-						slotW: Math.max(4.4, weightSize.w * 0.78 + 1.2),
+						w: Math.max(blockScaleMode === 'relative' ? 1.9 : 3.2, weightSize.w * weightFactor),
+						h: Math.max(blockScaleMode === 'relative' ? 1.4 : 2.0, weightSize.h * weightFactor),
+						slotW: Math.max(blockScaleMode === 'relative' ? 2.4 : 4.4, weightSize.w * weightFactor + 1.2),
 						kindClass: 'weight',
 						columnKey: meta.key,
 						rank,
@@ -1531,9 +1721,9 @@ function renderSkeleton(skeleton) {
 				itemX += slotW + itemGap;
 			}
 			if (branchView3D) {
-				const LANE_Z_STEP = 9.6;
-				const LANE_X_STEP = 1.8;
-				const MIN_Z_SEP = 7.8;
+				const LANE_Z_STEP = 13.6;
+				const LANE_X_STEP = 2.1;
+				const MIN_Z_SEP = 11.0;
 				const mainNodes = groupItems.filter((item) => item.kind === 'node');
 
 				// Assign semantic Z-lanes so parallel streams form clean, persistent 3D planes
@@ -1625,7 +1815,7 @@ function renderSkeleton(skeleton) {
 			const cA = columns.get(columnOrder[i].key);
 			const cB = columns.get(columnOrder[i + 1].key);
 			if (cA && cB && Number.isFinite(cA.maxProjX) && Number.isFinite(cB.minProjX)) {
-				const neededCenterDelta = (cA.maxProjX - cB.minProjX + 20.0) / 0.912;
+				const neededCenterDelta = (cA.maxProjX - cB.minProjX + 26.0) / 0.912;
 				const neededGap = neededCenterDelta - ((cA.width || 0) + (cB.width || 0)) / 2;
 				gap = Math.max(columnGap, neededGap);
 			}
@@ -1660,6 +1850,8 @@ function renderSkeleton(skeleton) {
 			metalness: 0.04,
 			emissive: new THREE.Color(outlineHex),
 			emissiveIntensity: 0,
+			transparent: section === 'vision' || section === 'audio',
+			opacity: 1,
 		});
 
 		let mesh;
@@ -1758,6 +1950,13 @@ function renderSkeleton(skeleton) {
 			item.labelObject = addLabel(item.label, item.x, item.y + item.h / 2 + 0.75, labelZ, {
 				kind: item.kindClass,
 				major: true,
+			});
+		}
+		if (section === 'vision' || section === 'audio') {
+			sectionVisuals[section].push({
+				material,
+				outlineMat: outline.material,
+				labelEl: item.labelObject.element,
 			});
 		}
 	}
@@ -2154,10 +2353,12 @@ function renderSkeleton(skeleton) {
 			return byAttn ? byAttn.layer : tplList[0]?.layer ?? 0;
 		};
 		const maxRun = new Map();
+		const totalCount = new Map();
 		let prevTpl = null;
 		let curRun = 0;
 		for (const entry of repeatSchedule) {
 			const tpl = tplFor(entry);
+			totalCount.set(tpl, (totalCount.get(tpl) || 0) + 1);
 			if (tpl === prevTpl) curRun += 1;
 			else {
 				prevTpl = tpl;
@@ -2199,7 +2400,25 @@ function renderSkeleton(skeleton) {
 					fillet: 1.6,
 				}
 			);
-			addLabel(`repeat ×${run}`, xOut + 1.8, (source.y + target.y) / 2, 0.95, {
+			// Clean bracket tick framing the repeated column span
+			addLine(
+				[
+					[xOut + 0.7, target.y],
+					[xOut + 1.15, target.y],
+					[xOut + 1.15, source.y],
+					[xOut + 0.7, source.y],
+				],
+				pal.edge.repeat,
+				currentTheme === 'light' ? 0.38 : 0.3,
+				z
+			);
+			const tot = totalCount.get(tpl) || run;
+			const repeatText = tot === repeatSchedule.length
+				? `↺ Repeat layer ×${run}\n(all ${tot} layers)`
+				: (tot > run
+					? `↺ Repeat block ×${run}\n(${tot} of ${repeatSchedule.length} layers)`
+					: `↺ Repeat block ×${run}`);
+			addLabel(repeatText, xOut + 1.75, (source.y + target.y) / 2, z + 0.35, {
 				section: true,
 				centerX: 0,
 				centerY: 0.5,
@@ -2221,7 +2440,7 @@ function renderSkeleton(skeleton) {
 		const identity = layerMatch
 			? (detailMeta[String(layerMatch[1])] || scheduleByLayer.get(Number(layerMatch[1])))
 			: null;
-		addLabel(meta.label, column.centerX, 3.8, 1.2, {
+		const headerLabel = addLabel(meta.label, column.centerX, 3.8, 1.2, {
 			section: true,
 			centerX: 0.5,
 			centerY: 0.5,
@@ -2230,6 +2449,9 @@ function renderSkeleton(skeleton) {
 			producer: Boolean(identity && identity.kv === 'producer'),
 			engram: Boolean(identity && identity.engram),
 		});
+		if (meta.key === 'vision' || meta.key === 'audio') {
+			sectionColumnLabels[meta.key] = { obj: headerLabel, baseLabel: meta.label };
+		}
 		addLine(
 			[[column.left, 2.4], [column.right, 2.4]],
 			pal.line,
@@ -2237,20 +2459,44 @@ function renderSkeleton(skeleton) {
 		);
 	}
 
-	// Render crisp HTML/CSS HUD Layer Forward-Order Strip inside .llm-head-stack
+	// Render crisp HTML/CSS Layer Forward-Order Strip (world-anchored above columns by default, or pinned to HUD)
+	hasLayerSchedule = Boolean(skeleton.model && Array.isArray(skeleton.model.layer_schedule) && skeleton.model.layer_schedule.length);
 	if (layerMapContainer) {
 		renderLayerMap(layerMapContainer, skeleton, {
+			pinned: layerMapPinned,
 			onSelectLayer: focusColumnForLayerEntry,
+			onTogglePin: () => {
+				layerMapPinned = !layerMapPinned;
+				mountLayerMapInMode();
+				if (!hasInteracted) configureCamera();
+			},
+			onHide: () => {
+				layerMapHidden = true;
+				syncLayerMapVisibility();
+			},
 		});
 	}
 
-	// Clean content bounds (configureCamera accounts dynamically for the exact HUD height!)
+	// Sync multimodal input toggles & visual dimmed state
+	modelModalities = {
+		vision: presentSections.has('vision'),
+		audio: presentSections.has('audio'),
+	};
+	syncModalityControls();
+
+	// Clean content bounds & world-anchor midpoint (configureCamera accounts dynamically for HUD height!)
 	const contentBounds = new THREE.Box3().setFromObject(modelGroup);
 	if (!contentBounds.isEmpty()) {
+		const contentSizeY = contentBounds.max.y - contentBounds.min.y;
+		const anchorY = Math.max(14, contentBounds.max.y + Math.max(10, contentSizeY * 0.11));
+		layerMapAnchorPos.set((contentBounds.min.x + contentBounds.max.x) / 2, anchorY, 1.2);
 		viewBounds.copy(contentBounds).expandByScalar(5.5);
 		viewBounds.max.y += 6;
 		viewBounds.min.y -= 6;
+	} else {
+		layerMapAnchorPos.set(0, 14, 1.2);
 	}
+	syncLayerMapVisibility(false);
 
 	const tensorCount = Object.keys(skeleton.tensors).length;
 	const modelName = (skeleton.model && (skeleton.model.name || skeleton.model.id)) || 'model';
@@ -2276,6 +2522,110 @@ function renderSkeleton(skeleton) {
 }
 
 /* --- Camera & Viewport Sizing ------------------------------------ */
+
+function mountLayerMapInMode() {
+	if (layerMapWorldObj) {
+		if (headStack && layerMapContainer && layerMapContainer.parentElement !== headStack) {
+			headStack.appendChild(layerMapContainer);
+		}
+		if (layerMapWorldObj.element && layerMapWorldObj.element.parentNode) {
+			layerMapWorldObj.element.parentNode.removeChild(layerMapWorldObj.element);
+		}
+		modelGroup.remove(layerMapWorldObj);
+		layerMapWorldObj = null;
+	}
+	if (!layerMapContainer) return;
+
+	const shouldShow = hasLayerSchedule && !layerMapHidden;
+	layerMapContainer.hidden = !shouldShow;
+	setLayerMapPinnedState(layerMapContainer, layerMapPinned);
+
+	if (layerMapPinned || !shouldShow) {
+		if (headStack && layerMapContainer.parentElement !== headStack) {
+			headStack.appendChild(layerMapContainer);
+		}
+		layerMapContainer.classList.remove('is-world-anchored');
+		layerMapContainer.style.setProperty('--layer-map-scale', '1');
+		currentLayerMapScale = 1;
+		return;
+	}
+
+	const worldWrap = document.createElement('div');
+	worldWrap.className = 'llm-layer-map-world';
+	layerMapContainer.classList.add('is-world-anchored');
+	worldWrap.appendChild(layerMapContainer);
+	// Attach into labelRenderer now so offsetHeight measures accurately before first frame
+	labelRenderer.domElement.appendChild(worldWrap);
+
+	layerMapWorldObj = new CSS2DObject(worldWrap);
+	layerMapWorldObj.position.copy(layerMapAnchorPos);
+	layerMapWorldObj.center.set(0.5, 1);
+	modelGroup.add(layerMapWorldObj);
+
+	const distance = camera.position.distanceTo(controls.target);
+	const scale = initialDistance > 0 && distance > 0
+		? THREE.MathUtils.clamp(initialDistance / distance, 0.25, 2.4)
+		: 1;
+	currentLayerMapScale = scale;
+	layerMapContainer.style.setProperty('--layer-map-scale', scale.toFixed(3));
+}
+
+function syncLayerMapVisibility(refit = true) {
+	mountLayerMapInMode();
+	if (layerMapToggleButton) {
+		layerMapToggleButton.hidden = !hasLayerSchedule;
+		layerMapToggleButton.textContent = layerMapHidden ? 'Show layer map' : 'Hide layer map';
+	}
+	if (refit && !hasInteracted) configureCamera();
+}
+
+function syncModalityControls() {
+	const hasAny = modelModalities.vision || modelModalities.audio;
+	if (modalitySection) modalitySection.hidden = !hasAny;
+	if (modVisionBtn) {
+		modVisionBtn.hidden = !modelModalities.vision;
+		modVisionBtn.classList.toggle('is-active', activeModalities.vision);
+		modVisionBtn.setAttribute('aria-pressed', String(activeModalities.vision));
+		modVisionBtn.textContent = `${activeModalities.vision ? '✓' : '✕'} Image / Video`;
+	}
+	if (modAudioBtn) {
+		modAudioBtn.hidden = !modelModalities.audio;
+		modAudioBtn.classList.toggle('is-active', activeModalities.audio);
+		modAudioBtn.setAttribute('aria-pressed', String(activeModalities.audio));
+		modAudioBtn.textContent = `${activeModalities.audio ? '✓' : '✕'} Audio`;
+	}
+
+	// Dim/restore 3D encoder columns & HUD badges
+	for (const mod of ['vision', 'audio']) {
+		const enabled = !modelModalities[mod] || activeModalities[mod];
+		for (const v of sectionVisuals[mod] || []) {
+			v.material.opacity = enabled ? 1.0 : 0.22;
+			v.outlineMat.opacity = enabled ? (currentTheme === 'light' ? 0.78 : 0.62) : 0.2;
+			if (v.labelEl) v.labelEl.classList.toggle('llm-label--skipped', !enabled);
+		}
+		const colHdr = sectionColumnLabels[mod];
+		if (colHdr && colHdr.obj && colHdr.obj.element) {
+			colHdr.obj.element.textContent = enabled ? colHdr.baseLabel : `${colHdr.baseLabel}\n(skipped)`;
+			colHdr.obj.element.classList.toggle('llm-label--skipped', !enabled);
+		}
+	}
+	if (layerMapContainer) {
+		setLayerMapModalities(layerMapContainer, activeModalities);
+	}
+	if (modalityNote) {
+		const activeList = ['Text'];
+		if (modelModalities.vision && activeModalities.vision) activeList.push('Vision');
+		if (modelModalities.audio && activeModalities.audio) activeList.push('Audio');
+		const skippedList = [];
+		if (modelModalities.vision && !activeModalities.vision) skippedList.push('Vision');
+		if (modelModalities.audio && !activeModalities.audio) skippedList.push('Audio');
+		if (skippedList.length) {
+			modalityNote.textContent = `${activeList.join(' + ')} run; ${skippedList.join(' & ')} skipped (0 FLOPs).`;
+		} else {
+			modalityNote.textContent = `${activeList.join(' + ')} run concurrently and sync at Merge.`;
+		}
+	}
+}
 
 function updateModelCard(title, lines) {
 	if (!modelCard) return;
@@ -2305,13 +2655,18 @@ function configureCamera() {
 	const isMobile = stage.clientWidth <= 800;
 	const bounds = viewBounds.clone();
 	for (const line of sectionLines) line.visible = !isMobile;
+	const worldMapVisible = !layerMapPinned && hasLayerSchedule && !layerMapHidden && Boolean(layerMapWorldObj);
+	if (worldMapVisible) {
+		bounds.max.y = Math.max(bounds.max.y, layerMapAnchorPos.y + 4);
+	}
 	const size = bounds.getSize(new THREE.Vector3());
 	const center = bounds.getCenter(new THREE.Vector3());
 	const verticalFov = THREE.MathUtils.degToRad(camera.fov);
 
-	// Dynamically reserve exact pixel height for #llm-model-card + #llm-layer-map at top & legend at bottom
+	// Dynamically reserve exact pixel height for #llm-model-card + #llm-layer-map (HUD or world-anchored) & legend
 	const viewportH = Math.max(320, stage.clientHeight);
-	const hudTopPx = headStack ? (headStack.offsetHeight + 28) : 96;
+	const worldMapHeightPx = worldMapVisible ? ((layerMapContainer?.offsetHeight || 96) + 18) : 0;
+	const hudTopPx = (headStack ? (headStack.offsetHeight + 28) : 96) + worldMapHeightPx;
 	const hudBottomPx = 76;
 	const availFrac = THREE.MathUtils.clamp(1 - (hudTopPx + hudBottomPx) / viewportH, 0.44, 0.88);
 
@@ -2340,6 +2695,12 @@ function configureCamera() {
 	hasInteracted = false;
 	currentLabelScale = 1;
 	stage.style.setProperty('--label-scale', '1');
+	currentLayerMapScale = 1;
+	if (layerMapContainer) {
+		layerMapContainer.style.setProperty('--layer-map-scale', '1');
+	}
+	lastDeoverlapKey = '';
+	deoverlapLabels(performance.now(), true);
 }
 
 function resize() {
@@ -2618,6 +2979,8 @@ controls.addEventListener('start', () => {
 
 controls.addEventListener('end', () => {
 	isDragging = false;
+	lastDeoverlapKey = '';
+	deoverlapLabels(performance.now(), true);
 });
 
 /* --- Panel, Trace, Cache, Verification & Modals ------------------ */
@@ -2972,6 +3335,41 @@ headToggleButton?.addEventListener('click', () => {
 	if (currentSkeleton) renderSkeleton(currentSkeleton);
 });
 
+scaleToggleButton?.addEventListener('click', () => {
+	blockScaleMode = blockScaleMode === 'log' ? 'relative' : 'log';
+	if (scaleToggleButton) {
+		scaleToggleButton.textContent = blockScaleMode === 'relative' ? 'Scale: Relative' : 'Scale: Log';
+	}
+	if (currentSkeleton) renderSkeleton(currentSkeleton);
+});
+
+layerMapToggleButton?.addEventListener('click', () => {
+	layerMapHidden = !layerMapHidden;
+	syncLayerMapVisibility();
+});
+
+modVisionBtn?.addEventListener('click', () => {
+	activeModalities.vision = !activeModalities.vision;
+	syncModalityControls();
+	if (currentSkeleton) setupFlow(currentSkeleton, flowNodeItems);
+});
+
+modAudioBtn?.addEventListener('click', () => {
+	activeModalities.audio = !activeModalities.audio;
+	syncModalityControls();
+	if (currentSkeleton) setupFlow(currentSkeleton, flowNodeItems);
+});
+
+openMmGuideBtn?.addEventListener('click', () => {
+	if (mmGuideModal) mmGuideModal.hidden = false;
+});
+mmGuideClose?.addEventListener('click', () => {
+	if (mmGuideModal) mmGuideModal.hidden = true;
+});
+mmGuideModal?.addEventListener('click', (e) => {
+	if (e.target === mmGuideModal) mmGuideModal.hidden = true;
+});
+
 branch3DButton?.addEventListener('click', () => {
 	branchView3D = !branchView3D;
 	if (branch3DButton) branch3DButton.textContent = branchView3D ? 'Flat layout' : '3D branches';
@@ -3111,34 +3509,77 @@ verifyModal?.addEventListener('click', (e) => { if (e.target === verifyModal) ve
 
 window.addEventListener('keydown', (e) => {
 	if (e.key === 'Escape') {
-		if (jsonModal && !jsonModal.hidden) jsonModal.hidden = true;
+		if (mmGuideModal && !mmGuideModal.hidden) mmGuideModal.hidden = true;
+		else if (jsonModal && !jsonModal.hidden) jsonModal.hidden = true;
 		else if (verifyModal && !verifyModal.hidden) verifyModal.hidden = true;
 		else closeInspector();
 	}
 });
 
-/* --- Animation & Non-Hiding Label De-Overlapping ----------------- */
+/* --- Animation & Stable Non-Hiding Label De-Overlapping ---------- */
+
+const _projVec = new THREE.Vector3();
 
 function deoverlapLabels(now, force = false) {
 	if (!managedLabels.length) return;
-	if (!force && now - lastLabelPass < 55) return;
+	const vpW = stage.clientWidth;
+	const vpH = stage.clientHeight;
+	if (!vpW || !vpH) return;
+
+	// Build stable camera + viewport state key so stationary frames skip DOM reads/writes completely
+	const camKey = [
+		camera.position.x.toFixed(2),
+		camera.position.y.toFixed(2),
+		camera.position.z.toFixed(2),
+		controls.target.x.toFixed(2),
+		controls.target.y.toFixed(2),
+		controls.target.z.toFixed(2),
+		currentLabelScale.toFixed(2),
+		vpW,
+		vpH,
+	].join('|');
+
+	if (!force && camKey === lastDeoverlapKey) return;
+	if (!force && now - lastLabelPass < 70) return;
+
 	lastLabelPass = now;
+	lastDeoverlapKey = camKey;
 
-	const vpRect = stage.getBoundingClientRect();
-	if (!vpRect.width || !vpRect.height) return;
+	const scaleInvalid = Math.abs(currentLabelScale - lastMeasuredScale) > 0.025;
+	if (scaleInvalid) lastMeasuredScale = currentLabelScale;
 
+	const halfW = vpW / 2;
+	const halfH = vpH / 2;
 	const items = [];
 	const fixedObstacles = [];
+
 	for (let i = 0; i < managedLabels.length; i++) {
-		const el = managedLabels[i];
-		if (el.offsetParent === null) continue;
-		const rect = el.getBoundingClientRect();
-		if (rect.width < 1 || rect.height < 1) continue;
-		// Skip off-screen labels without hiding them (just reset nudge)
-		if (
-			rect.right < vpRect.left - 80 || rect.left > vpRect.right + 80 ||
-			rect.bottom < vpRect.top - 80 || rect.top > vpRect.bottom + 80
-		) {
+		const entry = managedLabels[i];
+		const el = entry.el;
+		const labelObj = entry.labelObj;
+		if (!el || el.offsetParent === null) continue;
+
+		// Project exact 3D anchor independently of CSS marginLeft/marginTop nudges -> zero feedback oscillation!
+		_projVec.copy(labelObj.position).project(camera);
+		if (_projVec.z < -1 || _projVec.z > 1) continue;
+		const anchorX = (_projVec.x * 0.5 + 0.5) * vpW;
+		const anchorY = (-_projVec.y * 0.5 + 0.5) * vpH;
+
+		if (scaleInvalid || !el._w || !el._h) {
+			el._w = el.offsetWidth;
+			el._h = el.offsetHeight;
+		}
+		const w = el._w;
+		const h = el._h;
+		if (w < 1 || h < 1) continue;
+
+		// Convert CSS2DObject center (centerX, centerY) to top-left box in viewport px
+		const cx = labelObj.center ? labelObj.center.x : 0.5;
+		const cy = labelObj.center ? labelObj.center.y : 1.0;
+		const baseL = anchorX - w * cx;
+		const baseT = anchorY - h * cy;
+
+		if (baseL + w < -80 || baseL > halfW * 2 + 80 || baseT + h < -80 || baseT > halfH * 2 + 80) {
 			if (el._nudgeX || el._nudgeY) {
 				el._nudgeX = 0;
 				el._nudgeY = 0;
@@ -3147,18 +3588,12 @@ function deoverlapLabels(now, force = false) {
 			}
 			continue;
 		}
+
 		if (!el._deoverlap) {
-			// Fixed badge (e.g. centered 'W' emblem on weight block): keep stationary, treat as obstacle!
-			fixedObstacles.push({
-				x: rect.left,
-				y: rect.top,
-				w: rect.width,
-				h: rect.height,
-			});
+			fixedObstacles.push({ x: baseL, y: baseT, w, h });
 			continue;
 		}
-		const baseL = rect.left - (el._nudgeX || 0);
-		const baseT = rect.top - (el._nudgeY || 0);
+
 		const priority = el.classList.contains('llm-label--flow-active') ? 100
 			: (el.classList.contains('llm-label--section') ? 60 : 30);
 		items.push({
@@ -3167,8 +3602,8 @@ function deoverlapLabels(now, force = false) {
 			baseT,
 			x: baseL,
 			y: baseT,
-			w: rect.width,
-			h: rect.height,
+			w,
+			h,
 			priority,
 			index: i,
 		});
@@ -3176,13 +3611,13 @@ function deoverlapLabels(now, force = false) {
 
 	if (!items.length) return;
 
-	// Higher priority first, then top-to-bottom, left-to-right
-	items.sort((a, b) => (b.priority - a.priority) || (a.baseT - b.baseT) || (a.baseL - b.baseL) || (a.index - b.index));
+	// Deterministic order (priority then static creation index) prevents frame-to-frame swaps!
+	items.sort((a, b) => (b.priority - a.priority) || (a.index - b.index));
 
 	const padX = 3;
 	const padY = 2;
-	const maxDy = branchView3D ? 48 : 38;
-	const maxDx = branchView3D ? 62 : 48;
+	const maxDy = branchView3D ? 44 : 36;
+	const maxDx = branchView3D ? 56 : 46;
 	const placed = [...fixedObstacles];
 
 	const overlapsBox = (x, y, w, h, other) => !(
@@ -3195,7 +3630,7 @@ function deoverlapLabels(now, force = false) {
 	for (const item of items) {
 		let curX = item.x;
 		let curY = item.y;
-		for (let iter = 0; iter < 6; iter++) {
+		for (let iter = 0; iter < 5; iter++) {
 			let hit = null;
 			for (let j = 0; j < placed.length; j++) {
 				if (overlapsBox(curX, curY, item.w, item.h, placed[j])) {
@@ -3205,7 +3640,6 @@ function deoverlapLabels(now, force = false) {
 			}
 			if (!hit) break;
 
-			// Compute candidate nudges: prefer small vertical push first, then horizontal, then diagonal escape
 			const upY = hit.y - item.h - padY;
 			const downY = hit.y + hit.h + padY;
 			const leftX = hit.x - item.w - padX;
@@ -3229,11 +3663,9 @@ function deoverlapLabels(now, force = false) {
 			if (!candidates.length) break;
 
 			candidates.sort((a, b) => a.cost - b.cost);
-			// Prefer a candidate that causes zero new overlaps, else pick lowest-cost nudge
 			let chosen = candidates[0];
 			for (const cand of candidates) {
-				const clean = placed.every((p) => !overlapsBox(cand.x, cand.y, item.w, item.h, p));
-				if (clean) {
+				if (placed.every((p) => !overlapsBox(cand.x, cand.y, item.w, item.h, p))) {
 					chosen = cand;
 					break;
 				}
@@ -3247,7 +3679,10 @@ function deoverlapLabels(now, force = false) {
 
 		const dx = Math.round(curX - item.baseL);
 		const dy = Math.round(curY - item.baseT);
-		if (dx !== (item.el._nudgeX || 0) || dy !== (item.el._nudgeY || 0)) {
+		const prevDx = item.el._nudgeX || 0;
+		const prevDy = item.el._nudgeY || 0;
+		// Deadband hysteresis keeps labels rock-steady with zero micro-jitter
+		if (Math.abs(dx - prevDx) >= 3 || Math.abs(dy - prevDy) >= 3) {
 			item.el._nudgeX = dx;
 			item.el._nudgeY = dy;
 			item.el.style.marginLeft = dx ? `${dx}px` : '';
@@ -3264,6 +3699,13 @@ function animate() {
 	if (Math.abs(labelScale - currentLabelScale) > 0.01) {
 		currentLabelScale = labelScale;
 		stage.style.setProperty('--label-scale', labelScale.toFixed(3));
+	}
+	if (!layerMapPinned && layerMapWorldObj && !layerMapHidden && layerMapContainer) {
+		const mapScale = THREE.MathUtils.clamp(initialDistance / distance, 0.25, 2.4);
+		if (Math.abs(mapScale - currentLayerMapScale) > 0.005) {
+			currentLayerMapScale = mapScale;
+			layerMapContainer.style.setProperty('--layer-map-scale', mapScale.toFixed(3));
+		}
 	}
 	renderer.render(scene, camera);
 	labelRenderer.render(scene, camera);

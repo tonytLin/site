@@ -567,6 +567,77 @@
 	accent-color: var(--llm-accent);
 }
 
+/* Multimodal input routing toggles */
+.llm-modality-controls{
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding-bottom: 6px;
+	border-bottom: 1px solid var(--llm-border);
+}
+
+.llm-modality-controls[hidden]{
+	display: none;
+}
+
+.llm-modality-pills{
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+
+.llm-mod-pill{
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px 8px;
+	border: 1px solid var(--llm-border-strong);
+	border-radius: 999px;
+	background: var(--llm-surface-solid);
+	color: var(--llm-muted);
+	font-family: inherit;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1.25;
+	cursor: pointer;
+	transition: background 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.llm-mod-pill[hidden]{
+	display: none;
+}
+
+.llm-mod-pill--text{
+	cursor: default;
+	border-color: rgba(79, 111, 184, 0.4);
+	background: rgba(59, 130, 246, 0.12);
+	color: #1e40af;
+}
+
+.llm-mod-pill--vision.is-active{
+	border-color: rgba(124, 58, 237, 0.45);
+	background: #ede9fe;
+	color: #5b21b6;
+}
+
+.llm-mod-pill--audio.is-active{
+	border-color: rgba(217, 119, 6, 0.45);
+	background: #fef3c7;
+	color: #92400e;
+}
+
+.llm-mod-pill:not(.is-active){
+	opacity: 0.65;
+	text-decoration: line-through;
+}
+
+.llm-modality-note{
+	margin: 0;
+	font-size: 9.8px;
+	line-height: 1.38;
+	color: var(--llm-muted);
+}
+
 /* Verification badge */
 .llm-verify-badge{
 	display: flex;
@@ -728,7 +799,6 @@
 	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 	text-shadow: 0 1px 1px rgba(255, 255, 255, 0.85);
 	transition: opacity 140ms ease;
-	will-change: transform, margin-top, margin-left;
 }
 
 .llm-label--minor{
@@ -793,6 +863,18 @@
 	background: rgba(236, 253, 245, 0.95) !important;
 	box-shadow: 0 0 0 1px rgba(5, 150, 105, 0.35), 0 2px 6px rgba(5, 150, 105, 0.22) !important;
 	text-shadow: none !important;
+}
+
+.llm-label--flow-waiting{
+	color: #b45309 !important;
+	background: rgba(254, 243, 199, 0.96) !important;
+	box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.42), 0 2px 6px rgba(217, 119, 6, 0.2) !important;
+	text-shadow: none !important;
+}
+
+.llm-label--skipped{
+	opacity: 0.32 !important;
+	text-decoration: line-through;
 }
 
 .llm-label-chip{
@@ -1486,19 +1568,61 @@
 	color: var(--llm-err);
 }
 
-/* --- Legend, credit, hint, flow status, loading ------------------ */
+/* --- Multimodal Guide Modal -------------------------------------- */
+
+.llm-guide-body{
+	gap: 10px;
+}
+
+.llm-guide-card{
+	padding: 10px 12px;
+	border: 1px solid var(--llm-border);
+	border-radius: 8px;
+	background: var(--llm-surface-subtle);
+}
+
+.llm-guide-card h4{
+	margin: 0 0 4px;
+	font-size: 12.5px;
+	font-weight: 700;
+	color: var(--llm-ink);
+}
+
+.llm-guide-card p{
+	margin: 0;
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--llm-ink-2);
+}
+
+.llm-guide-card code{
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.94em;
+	color: var(--llm-accent);
+}
+
+/* --- Viewport Footer (Legend + Credit + Hint, never collides) ---- */
+
+.llm-viewport-footer{
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 12px;
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	pointer-events: none;
+}
 
 .llm-legend{
-	position: absolute;
-	right: 16px;
-	bottom: 38px;
-	z-index: 5;
+	position: static;
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 6px 13px;
+	gap: 4px 12px;
 	align-items: center;
-	max-width: calc(100% - 40px);
+	width: 100%;
 	color: var(--llm-ink-2);
 	font-size: 10px;
 	font-weight: 500;
@@ -1536,11 +1660,16 @@
 	display: none;
 }
 
+.llm-footer-meta{
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 6px 16px;
+	flex-wrap: wrap;
+}
+
 .llm-credit{
-	position: absolute;
-	bottom: 16px;
-	left: 16px;
-	z-index: 5;
+	position: static;
 	color: var(--llm-muted);
 	font-size: 9.5px;
 	line-height: 1.4;
@@ -1548,6 +1677,7 @@
 
 .llm-credit a{
 	color: var(--llm-ink-2);
+	pointer-events: auto;
 }
 
 .llm-credit a:hover{
@@ -1557,15 +1687,12 @@
 .llm-hint-mobile{ display: none; }
 
 .llm-hint{
-	position: absolute;
-	right: 16px;
-	bottom: 16px;
-	z-index: 5;
+	position: static;
 	color: var(--llm-muted);
-	max-width: 58%;
 	font-size: 10px;
 	line-height: 1.4;
 	text-align: right;
+	margin-left: auto;
 }
 
 .llm-flow-status{
@@ -1747,6 +1874,31 @@
 	text-shadow: none !important;
 }
 
+.llm-page.llm-dark .llm-label--flow-waiting{
+	color: #fde68a !important;
+	background: rgba(120, 53, 15, 0.9) !important;
+	box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.55), 0 2px 8px rgba(245, 158, 11, 0.32) !important;
+	text-shadow: none !important;
+}
+
+.llm-page.llm-dark .llm-mod-pill--text{
+	background: rgba(59, 130, 246, 0.22);
+	border-color: rgba(96, 165, 250, 0.5);
+	color: #bfdbfe;
+}
+
+.llm-page.llm-dark .llm-mod-pill--vision.is-active{
+	background: rgba(139, 92, 246, 0.24);
+	border-color: rgba(167, 139, 250, 0.5);
+	color: #ddd6fe;
+}
+
+.llm-page.llm-dark .llm-mod-pill--audio.is-active{
+	background: rgba(245, 158, 11, 0.22);
+	border-color: rgba(251, 191, 36, 0.48);
+	color: #fde68a;
+}
+
 .llm-page.llm-dark .llm-tooltip{
 	background: rgba(17, 24, 38, 0.96);
 	border-color: rgba(148, 163, 184, 0.28);
@@ -1810,6 +1962,44 @@
 
 	.llm-hint-desktop{ display: none; }
 	.llm-hint-mobile{ display: inline; }
+
+	.llm-viewport-footer{
+		left: 52px;
+		right: 8px;
+		bottom: 8px;
+		gap: 4px;
+	}
+
+	.llm-legend{
+		justify-content: flex-start;
+		gap: 3px 8px;
+		font-size: 9px;
+	}
+
+	.llm-footer-meta{
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+	}
+
+	.llm-credit{
+		font-size: 8.5px;
+		line-height: 1.3;
+	}
+
+	.llm-hint{
+		margin-left: 0;
+		text-align: left;
+		font-size: 9px;
+		line-height: 1.3;
+	}
+
+	.llm-flow-status{
+		bottom: 84px;
+		max-width: calc(100% - 64px);
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 
 	.llm-inspector{
 		right: 10px;

@@ -683,7 +683,7 @@ export function buildBlockExplanation({ node, isWeight = false, tensorInfo = nul
 			shortSummary = mode === 'replace'
 				? `Scatters projected modality tokens (${mods}) into placeholder positions of the text token stream.`
 				: `Concatenates projected modality embeddings (${mods}) into one unified hidden sequence for the decoder.`;
-			intuition = `Once vision and/or audio encoders compress images and sound into vectors matching the decoder’s exact hidden dimension (${outShape ? outShape[outShape.length - 1] : 'd'}), modality merge fuses them with text token embeddings into a single sequence. Every downstream layer attends seamlessly across text, vision, and audio tokens alike.`;
+			intuition = `During prefill, Token Embedding and any active Vision/Audio encoders run concurrently in parallel. Modality merge acts as a synchronization barrier: it waits until every active encoder finishes projecting into width ${outShape ? outShape[outShape.length - 1] : 'd'}, splices them into one unified sequence, and only then starts Layer 1. If a prompt has no image or audio, those encoders are skipped completely (0 FLOPs).`;
 			latex = mode === 'replace'
 				? `\\mathbf{X}_{\\text{merged}}[\\mathcal{M}] \\leftarrow \\mathbf{E}_{\\text{mod}} \\in \\mathbb{R}^{T \\times d}`
 				: `\\mathbf{X}_{\\text{merged}} = \\operatorname{Concat}\\!\\left(\\mathbf{E}_{\\text{text}},\\; \\mathbf{E}_{\\text{vis}},\\; \\dots\\right) \\in \\mathbb{R}^{T_{\\text{all}} \\times d}`;
