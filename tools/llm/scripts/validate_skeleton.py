@@ -182,11 +182,11 @@ def _check_op_shapes(
             if math.prod(x) != math.prod(out_shape):
                 errors.append(f"{nid} ({op}): element count {math.prod(x)} != {math.prod(out_shape)} ({x} -> {out_shape})")
 
-    elif op in ("scale", "causal_mask", "softmax", "gelu", "silu", "relu", "sigmoid", "tanh", "softcap", "rope", "per_layer_embedding"):
+    elif op in ("scale", "causal_mask", "softmax", "gelu", "silu", "relu", "relu2", "sigmoid", "tanh", "softcap", "rope", "per_layer_embedding", "loop_blend"):
         if len(in_shapes) >= 1 and out_shape != in_shapes[0]:
             errors.append(f"{nid} ({op}): output {out_shape} != input {in_shapes[0]}")
 
-    elif op in ("add", "residual_add", "multiply", "swiglu"):
+    elif op in ("add", "residual_add", "gated_residual", "multiply", "swiglu"):
         if len(in_shapes) >= 2:
             if in_shapes[0] != in_shapes[1]:
                 errors.append(f"{nid} ({op}): mismatched operand shapes {in_shapes[0]} vs {in_shapes[1]}")
@@ -235,10 +235,17 @@ def _check_op_shapes(
             if in_shapes[0][0] != in_shapes[1][0] or in_shapes[0][-1] != in_shapes[1][-1]:
                 errors.append(f"{nid} (hc_post): sublayer {in_shapes[0]} incompatible with stream {in_shapes[1]}")
 
-    elif op == "topk":
+    elif op in ("topk", "lookahead_index"):
         k = attrs.get("top_k") or attrs.get("topk")
         if isinstance(k, int) and out_shape[-1] != k:
-            errors.append(f"{nid} (topk): trailing dim {out_shape[-1]} != k={k}")
+            errors.append(f"{nid} ({op}): trailing dim {out_shape[-1]} != k={k}")
+
+    elif op == "delta_scan":
+        if len(in_shapes) >= 3:
+            if out_shape != in_shapes[0]:
+                errors.append(f"{nid} (delta_scan): output {out_shape} != query shape {in_shapes[0]}")
+            if in_shapes[1] != in_shapes[0] or in_shapes[2] != in_shapes[0]:
+                errors.append(f"{nid} (delta_scan): mismatched Q/K/V shapes {in_shapes[:3]}")
 
     elif op == "moe_experts":
         if len(in_shapes) >= 2:
@@ -651,7 +658,7 @@ def verify_skeleton(
     model = data.get("model") or {}
     config = model.get("config") or {}
     schedule = model.get("layer_schedule")
-    layers = config.get("num_hidden_layers") or config.get("n_layer")
+    layers = config.get("num_logical_passes") or config.get("num_hidden_layers") or config.get("n_layer")
     if isinstance(schedule, list) and isinstance(layers, int) and len(schedule) != layers:
         config_errors.append(f"layer schedule has {len(schedule)} entries, config says {layers}")
     if isinstance(schedule, list):

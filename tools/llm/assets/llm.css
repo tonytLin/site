@@ -238,7 +238,16 @@
 .llm-sample-actions{
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 6px;
+	gap: 5px;
+}
+
+.llm-sample-actions .llm-panel-button{
+	padding: 5px 7px;
+	font-size: 10.5px;
+}
+
+.llm-sample-actions .llm-panel-button:last-child:nth-child(odd){
+	grid-column: span 2;
 }
 
 .llm-panel-button{

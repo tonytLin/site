@@ -247,6 +247,9 @@ export function buildBlockExplanation({ node, isWeight = false, tensorInfo = nul
 			} else if (lower.includes('v ') || lower.includes('v projection')) {
 				shortSummary = 'Projects each token vector into Value vectors ("what content should I pass along if attended to?").';
 				intuition = `Once attention weights decide how much to focus on each earlier token, those weights blend the Value vectors. This projection maps ${inF || 'd'} → ${outF || 'd_v'} Value channels.`;
+			} else if (lower.includes('latent')) {
+				shortSummary = `Projects tokens through a shared low-rank latent bottleneck (${inF || 'd'} → ${outF || 'd_lat'}) before/between sparse experts.`;
+				intuition = `Stable LatentMoE compresses or expands activations through a tighter shared latent manifold so hundreds of tiny specialized experts share capacity efficiently with lower communication overhead.`;
 			} else if (lower.includes('router') || lower.includes('moe')) {
 				shortSummary = 'Scores every expert for each token so the top-k router can pick which experts run.';
 				intuition = `In Mixture-of-Experts (MoE), not every token uses the same MLP weights. This tiny linear layer produces one affinity score per expert (${outF || 'E'} scores per token) so only the top-k experts are activated.`;
@@ -542,16 +545,22 @@ export function buildBlockExplanation({ node, isWeight = false, tensorInfo = nul
 			break;
 		}
 
-		case 'moe_experts':
-			shortSummary = `Runs only the ${attrs.active || 'k'} selected SwiGLU expert FFNs (out of ${attrs.experts || 'E'}) per token and sums their outputs.`;
-			intuition = `Mixture-of-Experts decouples total parameter count from per-token FLOPs. Each token is dispatched to its top-${attrs.active || 'k'} specialized FFN experts (hidden dim ${attrs.expert_dim || '—'}), and their outputs are blended using the router weights.`;
-			latex = `\\mathbf{y} = \\sum_{i \\in \\mathcal{T}_k} g_i \\cdot \\operatorname{FFN}_i(\\mathbf{x})`;
+		case 'moe_experts': {
+			const isRelu2 = String(attrs.activation || '').toLowerCase().includes('relu');
+			const isSitu = String(attrs.activation || '').toLowerCase().includes('situ');
+			const actName = isRelu2 ? 'ReLU² (with per-expert RMSNorm)' : (isSitu ? 'SiTU-GLU' : 'SwiGLU');
+			shortSummary = `Runs only the ${attrs.active || 'k'} selected ${actName} expert FFNs (out of ${attrs.experts || 'E'}) per token and sums their outputs.`;
+			intuition = `Mixture-of-Experts decouples total parameter count from per-token FLOPs. Each token is dispatched to its top-${attrs.active || 'k'} specialized FFN experts (hidden dim ${attrs.expert_dim || '—'}${attrs.precision ? `, ${attrs.precision} weights` : ''}), and their outputs are blended using the router weights.`;
+			latex = isRelu2
+				? `\\mathbf{y} = \\sum_{i \\in \\mathcal{T}_k} g_i \\cdot \\operatorname{RMSNorm}\\!\\left(\\max(0, \\mathbf{x}\\mathbf{W}_{\\text{up},i}^\\top)^2 \\mathbf{W}_{\\text{down},i}^\\top\\right)`
+				: `\\mathbf{y} = \\sum_{i \\in \\mathcal{T}_k} g_i \\cdot \\operatorname{FFN}_i(\\mathbf{x})`;
 			symbols = [
 				{ sym: '\\mathcal{T}_k', meaning: `Selected top-${attrs.active || 'k'} experts out of ${attrs.experts || 'E'}` },
 				{ sym: 'g_i', meaning: 'Normalized router weight for expert i' },
 			];
-			meta = `${attrs.experts || '—'} routed experts · ${attrs.active || '—'} active · dim ${attrs.expert_dim || '—'}`;
+			meta = `${attrs.experts || '—'} routed experts · ${attrs.active || '—'} active · dim ${attrs.expert_dim || '—'}${attrs.precision ? ` · ${attrs.precision}` : ''}`;
 			break;
+		}
 
 		case 'reshape_groups':
 			shortSummary = `Partitions concatenated head channels into ${attrs.groups || 'G'} groups for grouped low-rank output projection.`;
@@ -713,6 +722,59 @@ export function buildBlockExplanation({ node, isWeight = false, tensorInfo = nul
 			latex = `\\operatorname{ReLU}(x) = \\max(0, x)`;
 			symbols = [{ sym: 'x', meaning: 'Scalar activation at each FFN channel' }];
 			meta = 'Rectified Linear Unit';
+			break;
+
+		case 'relu2':
+			shortSummary = 'Applies squared ReLU nonlinearity max(0, x)² to induce high activation sparsity.';
+			intuition = 'Squaring positive ReLU outputs amplifies confident features while zeroing all negative channels, yielding clean sparse expert MLPs.';
+			latex = `\\operatorname{ReLU}^2(x) = \\bigl(\\max(0, x)\\bigr)^2`;
+			symbols = [{ sym: 'x', meaning: 'Scalar activation at each expert channel' }];
+			meta = 'Squared ReLU nonlinearity';
+			break;
+
+		case 'delta_scan': {
+			const nh = attrs.heads || H || 'H';
+			const hd = attrs.head_dim || D || 'd_k';
+			shortSummary = 'Updates a fixed-size matrix memory state via a gated delta rule (KDA / Gated DeltaNet) in O(T) linear time.';
+			intuition = `Instead of storing a growing KV cache, each step applies a learned forget decay αₜ to the matrix state Sₜ₋₁, erases the old value along kₜ, and writes the residual error βₜ(vₜ − Sₜ₋₁ kₜ) — maintaining high associative recall across 1M+ token contexts with O(1) per-token memory.`;
+			latex = `\\mathbf{S}_t = \\alpha_t \\mathbf{S}_{t-1}\\!\\left(\\mathbf{I} - \\beta_t \\mathbf{k}_t \\mathbf{k}_t^\\top\\right) + \\beta_t \\mathbf{v}_t \\mathbf{k}_t^\\top, \\quad \\mathbf{y}_t = \\mathbf{S}_t \\mathbf{q}_t`;
+			symbols = [
+				{ sym: '\\mathbf{S}_t', meaning: `Recurrent key-value associative matrix state (${nh} heads × ${hd}×${hd})` },
+				{ sym: '\\alpha_t, \\beta_t', meaning: 'Data-dependent decay gate and delta-rule learning rate' },
+			];
+			meta = `${nh} linear heads · dim ${hd} · O(1) memory state`;
+			break;
+		}
+
+		case 'loop_blend':
+			shortSummary = `Blends prior loop pass activations into the weight-reused looped layer core (pass ${attrs.loop_passes || 3}×).`;
+			intuition = 'Looped transformers reuse the same physical layer weights across multiple recurrent depth passes. Message-passing gates mix the previous pass state with the incoming hidden stream so each pass refines reasoning deeper without extra parameters.';
+			latex = `\\mathbf{h}^{(r)} = \\mathbf{h}^{(r)} + \\mathbf{g}_{\\text{loop}} \\odot \\operatorname{Message}\\!\\left(\\mathbf{h}^{(r-1)}\\right)`;
+			symbols = [
+				{ sym: 'r', meaning: `Recurrent layer-loop iteration (1..${attrs.loop_passes || 3})` },
+				{ sym: '\\mathbf{g}_{\\text{loop}}', meaning: 'Learned per-channel message-passing gate' },
+			];
+			meta = `Looped core · ${attrs.loop_passes || 3} passes`;
+			break;
+
+		case 'gated_residual':
+			shortSummary = 'Scales the branch output by a learned per-dimension gate before adding back to the residual stream.';
+			intuition = 'A learned sigmoid/SiLU gate modulates each channel of the attention or FFN update before residual addition, stabilizing 1M-context training and ultra-deep MoE dynamics.';
+			latex = `\\mathbf{x}_{\\text{out}} = \\mathbf{x}_{\\text{res}} + \\sigma(\\mathbf{g}) \\odot \\mathbf{y}_{\\text{branch}}`;
+			symbols = [
+				{ sym: '\\sigma(\\mathbf{g})', meaning: 'Learned per-hidden-dim residual gate' },
+			];
+			meta = 'Gated residual stream';
+			break;
+
+		case 'lookahead_index':
+			shortSummary = 'Predicts top-K relevant KV token blocks two layers ahead using a compressed multi-head indexer (MSA2).';
+			intuition = 'MiniMax Sparse Attention 2 (MSA2) pairs a lightweight compressed index branch with two-layer lookahead routing so the main 128Q/1KV MQA attention attends only to the selected sparse blocks across a 1M context window.';
+			latex = `\\mathcal{I}_{\\ell+2} = \\operatorname{TopK}\\!\\left(\\mathbf{Q}_{\\text{idx}}\\mathbf{K}_{\\text{idx}}^\\top\\right)`;
+			symbols = [
+				{ sym: '\\mathcal{I}_{\\ell+2}', meaning: 'Predicted sparse KV block indices for lookahead layers' },
+			];
+			meta = 'MSA2 compressed block-sparse indexer';
 			break;
 
 		default:

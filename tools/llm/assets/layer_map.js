@@ -43,6 +43,48 @@ const ATTENTION_META = {
 		tone: 'ssm',
 		order: 4,
 	},
+	delta: {
+		letter: 'D',
+		shortLabel: 'DeltaNet',
+		fullLabel: 'Delta Linear Attention',
+		tone: 'delta',
+		order: 4,
+	},
+	kda: {
+		letter: 'D',
+		shortLabel: 'KDA Linear',
+		fullLabel: 'Kimi Delta Attention',
+		tone: 'delta',
+		order: 4,
+	},
+	deltanet: {
+		letter: 'D',
+		shortLabel: 'DeltaNet',
+		fullLabel: 'Gated DeltaNet',
+		tone: 'delta',
+		order: 4,
+	},
+	gated_deltanet: {
+		letter: 'D',
+		shortLabel: 'DeltaNet',
+		fullLabel: 'Gated DeltaNet',
+		tone: 'delta',
+		order: 4,
+	},
+	sparse: {
+		letter: 'A',
+		shortLabel: 'Sparse MSA2',
+		fullLabel: 'Sparse Attention (MSA2)',
+		tone: 'sparse',
+		order: 3,
+	},
+	msa2: {
+		letter: 'A',
+		shortLabel: 'Sparse MSA2',
+		fullLabel: 'MiniMax Sparse Attention 2',
+		tone: 'sparse',
+		order: 3,
+	},
 	encoder: {
 		letter: 'E',
 		shortLabel: 'Encoder',
@@ -190,7 +232,7 @@ function formatLayerAccessibleText(entry, total, meta) {
 	return parts.join(' · ');
 }
 
-function populatePopover(popover, entry, total, meta, hasSelectHandler) {
+function populatePopover(popover, entry, total, meta, hasSelectHandler, stepPos = null) {
 	popover.replaceChildren();
 
 	const main = document.createElement('div');
@@ -198,7 +240,9 @@ function populatePopover(popover, entry, total, meta, hasSelectHandler) {
 
 	const layerEl = document.createElement('span');
 	layerEl.className = 'llm-lm-popover-layer';
-	layerEl.textContent = `Layer ${entry.layer + 1} / ${total}`;
+	layerEl.textContent = entry.loop
+		? `Pass ${(stepPos ?? entry.layer) + 1} / ${total} (Phys L${entry.layer + 1})`
+		: `Layer ${entry.layer + 1} / ${total}`;
 
 	const sep = document.createElement('span');
 	sep.className = 'llm-lm-popover-sep';
@@ -228,6 +272,12 @@ function populatePopover(popover, entry, total, meta, hasSelectHandler) {
 	}
 	if (entry.candidate_source) {
 		tags.push({ text: 'Candidate Source', cls: '' });
+	}
+	if (entry.loop) {
+		tags.push({
+			text: typeof entry.loop === 'number' ? `Looped ×3 (Pass ${entry.loop})` : 'Looped core',
+			cls: 'llm-lm-popover-tag--loop',
+		});
 	}
 
 	if (tags.length || hasSelectHandler) {
@@ -332,6 +382,7 @@ export function renderLayerMap(container, skeleton, options = {}) {
 	const hasProducerKv = schedule.some((e) => e && e.kv === 'producer');
 	const hasEngram = schedule.some((e) => Boolean(e && e.engram));
 	const hasIndexSource = schedule.some((e) => Boolean(e && e.index_source));
+	const hasLooped = schedule.some((e) => Boolean(e && e.loop));
 
 	container.classList.toggle('has-shared-kv', hasSharedKv);
 	container.classList.toggle('is-dense', schedule.length > 48);
@@ -373,6 +424,9 @@ export function renderLayerMap(container, skeleton, options = {}) {
 	}
 	if (hasEngram) {
 		legend.append(buildLegendSwatch('engram', 'Engram'));
+	}
+	if (hasLooped) {
+		legend.append(buildLegendSwatch('loop', 'Looped ×3'));
 	}
 
 	const headerRight = document.createElement('div');
@@ -447,8 +501,8 @@ export function renderLayerMap(container, skeleton, options = {}) {
 	popover.className = 'llm-lm-popover';
 	popover.setAttribute('role', 'tooltip');
 
-	const showPopover = (tile, entry, meta) => {
-		populatePopover(popover, entry, schedule.length, meta, Boolean(onSelectLayer));
+	const showPopover = (tile, entry, meta, stepPos) => {
+		populatePopover(popover, entry, schedule.length, meta, Boolean(onSelectLayer), stepPos);
 		popover.classList.add('is-visible');
 		positionPopover(container, popover, tile);
 	};
@@ -485,15 +539,17 @@ export function renderLayerMap(container, skeleton, options = {}) {
 			else if (normalizedEntry.kv === 'producer') tile.classList.add('is-kv-producer');
 			if (normalizedEntry.engram) tile.classList.add('is-engram');
 			if (normalizedEntry.index_source) tile.classList.add('is-index-source');
+			if (normalizedEntry.loop) tile.classList.add('is-looped');
 
 			const letterEl = document.createElement('span');
 			letterEl.className = 'llm-lm-tile-letter';
 			letterEl.textContent = meta.letter;
 			tile.append(letterEl);
 
-			tile.addEventListener('pointerenter', () => showPopover(tile, normalizedEntry, meta));
+			const stepPos = start + i;
+			tile.addEventListener('pointerenter', () => showPopover(tile, normalizedEntry, meta, stepPos));
 			tile.addEventListener('pointerleave', hidePopover);
-			tile.addEventListener('focus', () => showPopover(tile, normalizedEntry, meta));
+			tile.addEventListener('focus', () => showPopover(tile, normalizedEntry, meta, stepPos));
 			tile.addEventListener('blur', hidePopover);
 
 			tile.addEventListener('click', (event) => {

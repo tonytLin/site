@@ -70,10 +70,15 @@
 									<section class="llm-panel-section" aria-label="Built-in models">
 										<span class="llm-panel-label">Built-in skeletons</span>
 										<div class="llm-panel-actions llm-sample-actions">
-											<button class="llm-panel-button llm-panel-button--secondary is-selected" id="llm-load-nano" type="button">nano-gpt</button>
-											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-gemma" type="button">Gemma 4</button>
-											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-deepseek" type="button">DeepSeek V4.1</button>
-											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-mamba" type="button">Mamba-2</button>
+											<button class="llm-panel-button llm-panel-button--secondary is-selected" id="llm-load-nano" type="button" data-preset-url="/tools/llm/assets/skeletons/nano-gpt.json" data-preset-label="nano-gpt">nano-gpt</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-gemma" type="button" data-preset-url="/tools/llm/assets/skeletons/gemma-4-e4b.json" data-preset-label="Gemma 4">Gemma 4</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-deepseek" type="button" data-preset-url="/tools/llm/assets/skeletons/deepseek-v41-flash-1017.json" data-preset-label="DeepSeek V4.1">DeepSeek V4.1</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-mamba" type="button" data-preset-url="/tools/llm/assets/skeletons/mamba-2.json" data-preset-label="Mamba-2">Mamba-2</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-ergo" type="button" data-preset-url="/tools/llm/assets/skeletons/amazon-ergo.json" data-preset-label="Amazon Ergo">Amazon Ergo</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-kimi" type="button" data-preset-url="/tools/llm/assets/skeletons/kimi-k3.json" data-preset-label="Kimi K3">Kimi K3</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-inkling" type="button" data-preset-url="/tools/llm/assets/skeletons/inkling-2-mini.json" data-preset-label="Inkling 2 Mini">Inkling 2 Mini</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-minimax" type="button" data-preset-url="/tools/llm/assets/skeletons/minimax-m4.json" data-preset-label="MiniMax M4">MiniMax M4</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-qwen35" type="button" data-preset-url="/tools/llm/assets/skeletons/qwen-3.5.json" data-preset-label="Qwen 3.5">Qwen 3.5</button>
 										</div>
 									</section>
 
@@ -94,9 +99,13 @@
 										<div class="llm-hf-examples" aria-label="Example Hugging Face models">
 											<span class="llm-hf-examples-label">Try:</span>
 											<button class="llm-chip-btn" type="button" data-hf-example="Qwen/Qwen3-8B">Qwen3-8B</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="Qwen/Qwen3-30B-A3B">Qwen3-30B-A3B</button>
 											<button class="llm-chip-btn" type="button" data-hf-example="mistralai/Mistral-7B-v0.3">Mistral-7B</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="deepseek-ai/DeepSeek-R1">DeepSeek-R1</button>
 											<button class="llm-chip-btn" type="button" data-hf-example="state-spaces/mamba2-2.7b">Mamba2-2.7B</button>
 											<button class="llm-chip-btn" type="button" data-hf-example="openai/whisper-small">Whisper</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="google-bert/bert-base-uncased">BERT</button>
+											<button class="llm-chip-btn" type="button" data-hf-example="google-t5/t5-base">T5-base</button>
 										</div>
 
 										<!-- Live trace of what is being read & done -->
@@ -190,7 +199,7 @@
 								<div class="llm-viewport-controls">
 									<button class="llm-reset" id="llm-reset" type="button">Reset view</button>
 									<button class="llm-reset" id="llm-head-toggle" type="button" hidden>Expand all heads</button>
-									<button class="llm-reset" id="llm-scale-toggle" type="button" title="Toggle logarithmic vs proportional tensor/weight sizing">Scale: Log</button>
+									<button class="llm-reset" id="llm-scale-toggle" type="button" aria-pressed="true" title="Toggle logarithmic vs proportional tensor/weight sizing">Scale: Relative</button>
 									<button class="llm-reset" id="llm-3d-toggle" type="button">3D branches</button>
 									<button class="llm-reset" id="llm-layermap-toggle" type="button" hidden>Hide layer map</button>
 								</div>

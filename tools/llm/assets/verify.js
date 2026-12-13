@@ -163,11 +163,11 @@ function checkOpShapes(node, tensors) {
 		if (inShapes.length >= 1 && prod(inShapes[0]) !== prod(outShape)) {
 			errors.push(`${nid} (${op}): element count ${prod(inShapes[0])} != ${prod(outShape)}`);
 		}
-	} else if (['scale', 'causal_mask', 'softmax', 'gelu', 'silu', 'relu', 'sigmoid', 'tanh', 'softcap', 'rope', 'per_layer_embedding'].includes(op)) {
+	} else if (['scale', 'causal_mask', 'softmax', 'gelu', 'silu', 'relu', 'relu2', 'sigmoid', 'tanh', 'softcap', 'rope', 'per_layer_embedding', 'loop_blend'].includes(op)) {
 		if (inShapes.length >= 1 && !arrEq(outShape, inShapes[0])) {
 			errors.push(`${nid} (${op}): output [${outShape}] != input [${inShapes[0]}]`);
 		}
-	} else if (['add', 'residual_add', 'multiply', 'swiglu'].includes(op)) {
+	} else if (['add', 'residual_add', 'gated_residual', 'multiply', 'swiglu'].includes(op)) {
 		if (inShapes.length >= 2) {
 			if (!arrEq(inShapes[0], inShapes[1])) {
 				errors.push(`${nid} (${op}): operand shapes [${inShapes[0]}] vs [${inShapes[1]}]`);
@@ -203,10 +203,19 @@ function checkOpShapes(node, tensors) {
 		if (inShapes.length >= 2 && !arrEq(outShape, inShapes[1])) {
 			errors.push(`${nid} (hc_post): output [${outShape}] != stream [${inShapes[1]}]`);
 		}
-	} else if (op === 'topk') {
+	} else if (op === 'topk' || op === 'lookahead_index') {
 		const k = attrs.top_k || attrs.topk;
 		if (Number.isInteger(k) && outShape[outShape.length - 1] !== k) {
-			errors.push(`${nid} (topk): trailing dim ${outShape[outShape.length - 1]} != k=${k}`);
+			errors.push(`${nid} (${op}): trailing dim ${outShape[outShape.length - 1]} != k=${k}`);
+		}
+	} else if (op === 'delta_scan') {
+		if (inShapes.length >= 3) {
+			if (!arrEq(outShape, inShapes[0])) {
+				errors.push(`${nid} (delta_scan): output [${outShape}] != query [${inShapes[0]}]`);
+			}
+			if (!arrEq(inShapes[1], inShapes[0]) || !arrEq(inShapes[2], inShapes[0])) {
+				errors.push(`${nid} (delta_scan): mismatched Q/K/V head shapes`);
+			}
 		}
 	} else if (op === 'moe_experts') {
 		if (inShapes.length >= 2 && !arrEq(outShape, inShapes[0])) {
@@ -562,7 +571,7 @@ export function verifySkeleton(data, extraChecks = []) {
 	const model = data.model || {};
 	const cfg = model.config || {};
 	const schedule = model.layer_schedule;
-	const layers = cfg.num_hidden_layers || cfg.n_layer;
+	const layers = cfg.num_logical_passes || cfg.num_hidden_layers || cfg.n_layer;
 	if (Array.isArray(schedule) && Number.isInteger(layers) && schedule.length !== layers) {
 		configErrors.push(`Layer schedule has ${schedule.length} entries, config says ${layers}`);
 	}

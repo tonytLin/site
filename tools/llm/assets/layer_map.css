@@ -213,6 +213,12 @@
 	background: #d97706;
 }
 
+.llm-lm-legend-swatch--loop{
+	background: rgba(16, 185, 129, 0.14);
+	border: 1px dashed #10b981;
+	box-shadow: inset 0 -2px 0 #10b981;
+}
+
 /* --- Pipeline Track ---------------------------------------------- */
 
 .llm-lm-track{
@@ -420,6 +426,20 @@
 	color: #4c1d95;
 }
 
+.llm-lm-tone--delta{
+	--lm-producer-bar: #0284c7;
+	background: #e0f2fe;
+	border-color: #38bdf8;
+	color: #075985;
+}
+
+.llm-lm-tone--sparse{
+	--lm-producer-bar: #d97706;
+	background: #fef3c7;
+	border-color: #f59e0b;
+	color: #92400e;
+}
+
 .llm-lm-tone--encoder{
 	--lm-producer-bar: #4f46e5;
 	background: #e0e7ff;
@@ -471,6 +491,18 @@
 	color: #ffffff;
 }
 
+.llm-lm-tile.is-kv-shared.llm-lm-tone--delta{
+	background: #0369a1;
+	border-color: #075985;
+	color: #ffffff;
+}
+
+.llm-lm-tile.is-kv-shared.llm-lm-tone--sparse{
+	background: #b45309;
+	border-color: #92400e;
+	color: #ffffff;
+}
+
 .llm-lm-tile.is-kv-shared.llm-lm-tone--encoder{
 	background: #4338ca;
 	border-color: #3730a3;
@@ -511,6 +543,12 @@
 	background: #f59e0b;
 	box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35);
 	pointer-events: none;
+}
+
+/* Looped weight-reused layer bottom emerald underline & dashed outline */
+.llm-lm-tile.is-looped{
+	border-style: dashed;
+	box-shadow: inset 0 -2px 0 #10b981;
 }
 
 /* Click-selected state */
@@ -602,6 +640,11 @@
 .llm-lm-popover-tag--index{
 	background: rgba(217, 119, 6, 0.14);
 	color: #b45309;
+}
+
+.llm-lm-popover-tag--loop{
+	background: rgba(16, 185, 129, 0.14);
+	color: #047857;
 }
 
 .llm-lm-popover-tag--hint{
@@ -753,6 +796,20 @@
 	color: #ddd6fe;
 }
 
+.llm-page.llm-dark .llm-lm-tone--delta{
+	--lm-producer-bar: #38bdf8;
+	background: rgba(14, 165, 233, 0.25);
+	border-color: rgba(56, 189, 248, 0.62);
+	color: #bae6fd;
+}
+
+.llm-page.llm-dark .llm-lm-tone--sparse{
+	--lm-producer-bar: #fbbf24;
+	background: rgba(245, 158, 11, 0.25);
+	border-color: rgba(251, 191, 36, 0.62);
+	color: #fde68a;
+}
+
 .llm-page.llm-dark .llm-lm-tone--encoder{
 	--lm-producer-bar: #818cf8;
 	background: rgba(99, 102, 241, 0.28);
@@ -801,6 +858,18 @@
 .llm-page.llm-dark .llm-lm-tile.is-kv-shared.llm-lm-tone--ssm{
 	background: #6d28d9;
 	border-color: #a78bfa;
+	color: #ffffff;
+}
+
+.llm-page.llm-dark .llm-lm-tile.is-kv-shared.llm-lm-tone--delta{
+	background: #0369a1;
+	border-color: #38bdf8;
+	color: #ffffff;
+}
+
+.llm-page.llm-dark .llm-lm-tile.is-kv-shared.llm-lm-tone--sparse{
+	background: #b45309;
+	border-color: #fbbf24;
 	color: #ffffff;
 }
 
@@ -873,6 +942,11 @@
 .llm-page.llm-dark .llm-lm-popover-tag--index{
 	background: rgba(251, 191, 36, 0.2);
 	color: #fde68a;
+}
+
+.llm-page.llm-dark .llm-lm-popover-tag--loop{
+	background: rgba(16, 185, 129, 0.2);
+	color: #6ee7b7;
 }
 
 /* --- Responsive Adjustments -------------------------------------- */
