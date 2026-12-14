@@ -20,6 +20,7 @@
 		<link rel="stylesheet" type="text/css" href="/assets/css/theme.css">
 		<link rel="stylesheet" type="text/css" href="/tools/llm/assets/llm.css">
 		<link rel="stylesheet" type="text/css" href="/tools/llm/assets/layer_map.css">
+		<link rel="stylesheet" type="text/css" href="/tools/llm/assets/token_journey.css">
 		<script type="importmap">
 			{
 				"imports": {
@@ -63,8 +64,18 @@
 										<span class="llm-panel-toggle-icon" aria-hidden="true">‹</span>
 									</button>
 								</div>
+								<div class="llm-panel-tabs" role="tablist" aria-label="Sidebar view">
+									<button class="llm-panel-tab is-active" id="llm-tab-controls" type="button" role="tab" aria-selected="true" aria-controls="llm-tab-panel-controls">
+										Controls
+									</button>
+									<button class="llm-panel-tab" id="llm-tab-journey" type="button" role="tab" aria-selected="false" aria-controls="llm-tab-panel-journey">
+										<span>Token Journey</span>
+										<span class="llm-tab-badge" id="llm-journey-count">0</span>
+									</button>
+								</div>
 								<div class="llm-panel-rail" aria-hidden="true">Controls</div>
 								<div class="llm-panel-body" id="llm-panel-body">
+									<div class="llm-tab-panel is-active" id="llm-tab-panel-controls" role="tabpanel" aria-labelledby="llm-tab-controls">
 
 									<!-- Presets -->
 									<section class="llm-panel-section" aria-label="Built-in models">
@@ -119,6 +130,45 @@
 													Enter a Hugging Face URL to run <code>generate_from_hf.py</code> in-browser (Pyodide). Only metadata (<code>config.json</code>) is read — never weights.
 												</li>
 											</ol>
+										</div>
+									</section>
+
+									<!-- Live llama.cpp bridge -->
+									<section class="llm-panel-section llm-llama-section" id="llm-llama-section" aria-label="Live llama.cpp bridge">
+										<label class="llm-panel-label" for="llm-llama-url">Live llama.cpp bridge</label>
+										<div class="llm-hf-row">
+											<input
+												class="llm-hf-input"
+												id="llm-llama-url"
+												type="text"
+												spellcheck="false"
+												autocomplete="off"
+												value="http://127.0.0.1:8081"
+												placeholder="http://127.0.0.1:8081"
+											>
+											<button class="llm-panel-button llm-hf-go" id="llm-llama-connect" type="button">Connect</button>
+										</div>
+										<div class="llm-llama-status" id="llm-llama-status" hidden>
+											<span class="llm-llama-dot" aria-hidden="true"></span>
+											<span class="llm-llama-status-text" id="llm-llama-status-text"></span>
+										</div>
+										<div class="llm-llama-infer" id="llm-llama-infer-box" hidden>
+											<div class="llm-hf-row">
+												<input
+													class="llm-hf-input"
+													id="llm-llama-prompt"
+													type="text"
+													spellcheck="false"
+													autocomplete="off"
+													value="The quick brown fox"
+													placeholder="Prompt to trace live…"
+												>
+												<button class="llm-panel-button llm-hf-go" id="llm-llama-run" type="button">Run live</button>
+											</div>
+											<div class="llm-llama-infer-meta">
+												<span class="llm-llama-output" id="llm-llama-output">Ready to stream live activations &amp; Logit Lens</span>
+												<button class="llm-link-btn" id="llm-llama-open-journey" type="button">Open Journey ›</button>
+											</div>
 										</div>
 									</section>
 
@@ -183,6 +233,11 @@
 									</section>
 
 									<p class="llm-panel-status" id="llm-panel-status" role="status" aria-live="polite">Loading nano-gpt skeleton…</p>
+									</div>
+
+									<div class="llm-tab-panel llm-tab-panel--journey" id="llm-tab-panel-journey" role="tabpanel" aria-labelledby="llm-tab-journey" hidden>
+										<div class="llm-token-journey" id="llm-token-journey"></div>
+									</div>
 								</div>
 							</aside>
 
@@ -190,8 +245,21 @@
 								<div class="llm-loading" id="llm-loading">Loading visualization…</div>
 								<div class="llm-head-stack">
 									<div class="llm-model-card" id="llm-model-card">
-										<div class="llm-model-title">Loading…</div>
+										<div class="llm-model-card-head">
+											<div class="llm-model-title">Loading…</div>
+											<div class="llm-model-card-actions">
+												<button class="llm-model-card-btn" id="llm-model-card-pin" type="button" aria-pressed="false" title="Pin model card to top HUD">Pin</button>
+												<button class="llm-model-card-btn llm-model-card-hide" id="llm-model-card-hide" type="button" aria-label="Hide model card" title="Hide model card">×</button>
+											</div>
+										</div>
 										<div class="llm-model-stats"></div>
+										<div class="llm-model-context" id="llm-model-context" hidden>
+											<div class="llm-model-ctx-row">
+												<span class="llm-model-ctx-summary" id="llm-model-ctx-summary"></span>
+												<button class="llm-model-ctx-toggle" id="llm-model-ctx-toggle" type="button" aria-expanded="false">RoPE math</button>
+											</div>
+											<div class="llm-model-ctx-detail" id="llm-model-ctx-detail" hidden></div>
+										</div>
 									</div>
 									<div class="llm-layer-map" id="llm-layer-map" hidden aria-label="Layer forward order"></div>
 								</div>
@@ -201,6 +269,7 @@
 									<button class="llm-reset" id="llm-head-toggle" type="button" hidden>Expand all heads</button>
 									<button class="llm-reset" id="llm-scale-toggle" type="button" aria-pressed="true" title="Toggle logarithmic vs proportional tensor/weight sizing">Scale: Relative</button>
 									<button class="llm-reset" id="llm-3d-toggle" type="button">3D branches</button>
+									<button class="llm-reset" id="llm-modelcard-toggle" type="button" hidden>Show model card</button>
 									<button class="llm-reset" id="llm-layermap-toggle" type="button" hidden>Hide layer map</button>
 								</div>
 
@@ -220,6 +289,13 @@
 										<div class="llm-inspector-formula" id="llm-inspector-formula"></div>
 										<ul class="llm-inspector-symbols" id="llm-inspector-symbols"></ul>
 										<p class="llm-inspector-intuition" id="llm-inspector-intuition"></p>
+										<div class="llm-inspector-section llm-inspector-live" id="llm-inspector-live-wrap" hidden>
+											<div class="llm-inspector-live-head">
+												<span class="llm-inspector-label">Live Tensor Stats</span>
+												<span class="llm-inspector-live-meta" id="llm-inspector-live-meta"></span>
+											</div>
+											<div class="llm-inspector-live-content" id="llm-inspector-live-content"></div>
+										</div>
 										<div class="llm-inspector-section" id="llm-inspector-shapes-wrap">
 											<span class="llm-inspector-label">Tensor Shapes</span>
 											<div class="llm-inspector-shapes" id="llm-inspector-shapes"></div>

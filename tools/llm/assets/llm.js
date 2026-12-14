@@ -18,6 +18,19 @@ import {
 	deleteCachedSkeleton,
 	clearCachedSkeletons,
 } from './hf_pyodide.js';
+import {
+	renderTokenJourney,
+	highlightJourneyNode,
+	clearJourneyHighlight,
+	updateJourneyLiveData,
+} from './token_journey.js';
+import {
+	normalizeBridgeUrl,
+	checkBridgeHealth,
+	fetchBridgeGraph,
+	streamBridgeInference,
+	fetchBridgeTensor,
+} from './llama_client.js';
 
 /* --- DOM references ---------------------------------------------- */
 
@@ -29,6 +42,7 @@ const headToggleButton = document.getElementById('llm-head-toggle');
 const scaleToggleButton = document.getElementById('llm-scale-toggle');
 const branch3DButton = document.getElementById('llm-3d-toggle');
 const layerMapToggleButton = document.getElementById('llm-layermap-toggle');
+const modelCardToggleButton = document.getElementById('llm-modelcard-toggle');
 const flowToggleButton = document.getElementById('llm-flow-toggle');
 const flowResetButton = document.getElementById('llm-flow-reset');
 const flowSpeedInput = document.getElementById('llm-flow-speed');
@@ -42,6 +56,12 @@ const openMmGuideBtn = document.getElementById('llm-open-mm-guide');
 const mmGuideModal = document.getElementById('llm-mm-guide-modal');
 const mmGuideClose = document.getElementById('llm-mm-guide-close');
 const modelCard = document.getElementById('llm-model-card');
+const modelCardPinBtn = document.getElementById('llm-model-card-pin');
+const modelCardHideBtn = document.getElementById('llm-model-card-hide');
+const modelCtxWrap = document.getElementById('llm-model-context');
+const modelCtxSummary = document.getElementById('llm-model-ctx-summary');
+const modelCtxToggle = document.getElementById('llm-model-ctx-toggle');
+const modelCtxDetail = document.getElementById('llm-model-ctx-detail');
 const layerMapContainer = document.getElementById('llm-layer-map');
 const headStack = stage ? stage.querySelector('.llm-head-stack') : null;
 const panel = document.getElementById('llm-panel');
@@ -49,6 +69,25 @@ const panelToggle = document.getElementById('llm-panel-toggle');
 const panelToggleIcon = panelToggle ? panelToggle.querySelector('.llm-panel-toggle-icon') : null;
 const themeToggle = document.getElementById('llm-theme-toggle');
 const panelStatus = document.getElementById('llm-panel-status');
+
+// Left-panel tabs & Token Journey
+const tabControlsBtn = document.getElementById('llm-tab-controls');
+const tabJourneyBtn = document.getElementById('llm-tab-journey');
+const tabPanelControls = document.getElementById('llm-tab-panel-controls');
+const tabPanelJourney = document.getElementById('llm-tab-panel-journey');
+const journeyCountEl = document.getElementById('llm-journey-count');
+const tokenJourneyEl = document.getElementById('llm-token-journey');
+
+// Live llama.cpp bridge
+const llamaUrlInput = document.getElementById('llm-llama-url');
+const llamaConnectBtn = document.getElementById('llm-llama-connect');
+const llamaStatusEl = document.getElementById('llm-llama-status');
+const llamaStatusTextEl = document.getElementById('llm-llama-status-text');
+const llamaInferBox = document.getElementById('llm-llama-infer-box');
+const llamaPromptInput = document.getElementById('llm-llama-prompt');
+const llamaRunBtn = document.getElementById('llm-llama-run');
+const llamaOutputEl = document.getElementById('llm-llama-output');
+const llamaOpenJourneyBtn = document.getElementById('llm-llama-open-journey');
 
 // Presets
 const presetButtons = [...document.querySelectorAll('.llm-sample-actions [data-preset-url]')];
@@ -97,6 +136,9 @@ const inspectorSubtitle = document.getElementById('llm-inspector-subtitle');
 const inspectorFormula = document.getElementById('llm-inspector-formula');
 const inspectorSymbols = document.getElementById('llm-inspector-symbols');
 const inspectorIntuition = document.getElementById('llm-inspector-intuition');
+const inspectorLiveWrap = document.getElementById('llm-inspector-live-wrap');
+const inspectorLiveMeta = document.getElementById('llm-inspector-live-meta');
+const inspectorLiveContent = document.getElementById('llm-inspector-live-content');
 const inspectorShapesWrap = document.getElementById('llm-inspector-shapes-wrap');
 const inspectorShapes = document.getElementById('llm-inspector-shapes');
 const inspectorLinksWrap = document.getElementById('llm-inspector-links-wrap');
@@ -132,7 +174,7 @@ const THEME_PALETTE = {
 		weightOutline: 0xb4690e,
 		edge: {
 			data: 0x47668a,
-			residual: 0x0284c7,
+			residual: 0xe11d48,
 			shared_kv: 0x7c3aed,
 			weight: 0xb45309,
 		},
@@ -182,7 +224,7 @@ const THEME_PALETTE = {
 		weightOutline: 0xf5b841,
 		edge: {
 			data: 0x8bb4e3,
-			residual: 0x38bdf8,
+			residual: 0xfb7185,
 			shared_kv: 0xc084fc,
 			weight: 0xe8b65a,
 		},
@@ -219,14 +261,36 @@ let currentTheme = 'dark';
 let currentSkeleton = null;
 let currentSkeletonText = '';
 let currentVerification = null;
+let currentAutoMapWarning = null;
 let currentTrace = [];
+let activeSidebarTab = 'controls';
+let cameraFocusAnim = null;
+let liveTensorRequestSeq = 0;
+let inspectorTopKLimit = 10;
+const liveBridge = {
+	connected: false,
+	url: '',
+	health: null,
+	modeTag: '',
+	tokens: null,
+	selectedTokenPos: null,
+	liveNodeStats: new Map(),
+	logitLensByLayer: new Map(),
+	finalTopProbs: [],
+	abortController: null,
+	running: false,
+	lastGenerated: null,
+};
 let expandAllHeads = true;
 let branchView3D = false;
 let blockScaleMode = 'relative';
+let modelCardHidden = false;
+let modelCardPinned = false;
 let layerMapHidden = false;
 let layerMapPinned = false;
 let hasLayerSchedule = false;
 let layerMapWorldObj = null;
+let worldHeaderInner = null;
 const layerMapAnchorPos = new THREE.Vector3(0, 11.5, 1.2);
 let currentLayerMapScale = 1;
 let activeModalities = { vision: true, audio: true };
@@ -614,7 +678,13 @@ function resetFlowVisuals() {
 	flowPaused = false;
 	if (flowToggleButton) flowToggleButton.textContent = '▶ Play flow';
 	setFlowStatus('');
-	if (inspectedMesh) highlightInspectedConnections(inspectedMesh);
+	if (tokenJourneyEl) clearJourneyHighlight(tokenJourneyEl);
+	if (inspectedMesh) {
+		highlightInspectedConnections(inspectedMesh);
+		if (tokenJourneyEl && inspectedMesh.userData.nodeId) {
+			highlightJourneyNode(tokenJourneyEl, inspectedMesh.userData.nodeId);
+		}
+	}
 }
 
 function setFlowStatus(message) {
@@ -901,6 +971,9 @@ function flowStepForward() {
 		if (wItem) flowWaitingItems.push(wItem);
 	}
 	if (Number.isFinite(step.actualLayer)) highlightFlowLayer(step.actualLayer);
+	if (tokenJourneyEl && step.nodeIds && step.nodeIds.length) {
+		highlightJourneyNode(tokenJourneyEl, step.nodeIds[0]);
+	}
 	const visibleLabels = labels.slice(0, 3).join(' · ') + (labels.length > 3 ? ` +${labels.length - 3}` : '');
 	if (Number.isFinite(step.actualLayer)) {
 		setFlowStatus(`Layer ${step.actualLayer + 1}/${flowLayerCount} · ${step.attention} · ${visibleLabels}`);
@@ -1127,89 +1200,93 @@ function updateHeadToggle(skeleton) {
 function skeletonShortLabel(node) {
 	const label = String(node.label || node.id).replace(/^Layer \d+ · /, '');
 	const labels = {
-		'Token embedding lookup': 'Token',
-		'Position embedding lookup': 'Pos',
-		'Embedding add': 'Embed +',
-		'LayerNorm 1': 'LN1',
-		'LayerNorm 2': 'LN2',
-		'QKV projection': 'QKV',
+		'Token embedding lookup': 'Token Embed',
+		'Token embedding': 'Token Embed',
+		'Position embedding lookup': 'Pos Embed',
+		'Embedding add': 'Add Pos',
+		'LayerNorm 1': 'LayerNorm',
+		'LayerNorm 2': 'LayerNorm',
+		'Pre-attn LayerNorm': 'LayerNorm',
+		'Pre-FFN LayerNorm': 'LayerNorm',
+		'QKV projection': 'QKV Proj',
 		'Q slice': 'Q',
 		'K slice': 'K',
 		'V slice': 'V',
-		'Q heads': 'Q h',
-		'K heads': 'K h',
-		'V heads': 'V h',
+		'Q heads': 'Q Heads',
+		'K heads': 'K Heads',
+		'V heads': 'V Heads',
 		'QKᵀ dot products': 'QKᵀ',
-		'Scale 1/√d': 'scale',
-		'Causal mask': 'mask',
-		'Attention softmax': 'softmax',
-		'A · V': 'A·V',
-		'Concat heads': 'concat',
-		'Attention output projection': 'O proj',
-		'Attention residual': 'attn +',
-		'MLP up': 'up',
+		'QKᵀ': 'QKᵀ',
+		'Scale 1/√d': 'Scale',
+		'Causal mask': 'Causal Mask',
+		'Attention softmax': 'Softmax',
+		'A · V': 'A · V',
+		'Concat heads': 'Concat',
+		'Attention output projection': 'Out Proj',
+		'Attention residual': 'Residual +',
+		'Attn residual': 'Residual +',
+		'MLP up': 'MLP Up',
 		'GELU': 'GELU',
 		'SiLU': 'SiLU',
-		'MLP down': 'down',
-		'MLP residual': 'mlp +',
-		'Final LayerNorm': 'Final LN',
-		'LM head': 'LM head',
-		'Output softmax': 'softmax',
-		'Argmax': 'argmax',
-		'Pre-attn RMSNorm': 'pre-attn',
-		'Pre-attn LayerNorm': 'pre-attn',
-		'Post-attn RMSNorm': 'post-attn',
-		'Pre-FFN RMSNorm': 'pre-ffn',
-		'Pre-FFN LayerNorm': 'pre-ffn',
-		'Post-FFN RMSNorm': 'post-ffn',
-		'Q projection': 'Q proj',
-		'K projection': 'K proj',
-		'V projection': 'V proj',
-		'Q RMSNorm': 'Q norm',
-		'K RMSNorm': 'K norm',
-		'V RMSNorm': 'V norm',
-		'Q RoPE': 'Q rope',
-		'K RoPE': 'K rope',
-		'Repeat K heads': 'K rep',
-		'Repeat V heads': 'V rep',
-		'Attn output': 'O proj',
+		'MLP down': 'MLP Down',
+		'MLP residual': 'Residual +',
+		'FFN residual': 'Residual +',
+		'Final LayerNorm': 'Final LayerNorm',
+		'LM head': 'LM Head',
+		'Output softmax': 'Softmax',
+		'Argmax': 'Argmax',
+		'Pre-attn RMSNorm': 'RMSNorm',
+		'Post-attn RMSNorm': 'RMSNorm',
+		'Pre-FFN RMSNorm': 'RMSNorm',
+		'Post-FFN RMSNorm': 'RMSNorm',
+		'Q projection': 'Q Proj',
+		'K projection': 'K Proj',
+		'V projection': 'V Proj',
+		'Q RMSNorm': 'Q Norm',
+		'K RMSNorm': 'K Norm',
+		'V RMSNorm': 'V Norm',
+		'Q RoPE': 'Q RoPE',
+		'K RoPE': 'K RoPE',
+		'Repeat K heads': 'Repeat K',
+		'Repeat V heads': 'Repeat V',
+		'Attn output': 'Out Proj',
 		'Gate projection': 'Gate',
 		'Up projection': 'Up',
 		'Down projection': 'Down',
-		'Final RMSNorm': 'Final norm',
+		'Final RMSNorm': 'Final RMSNorm',
 		'Logit softcap': 'Softcap',
 		'PLE inject': 'PLE',
-		'Shared K': 'K cache',
-		'Shared V': 'V cache',
-		'Q down-projection': 'Q down',
-		'Q up-projection': 'Q up',
-		'KV latent projection': 'KV latent',
-		'KV RMSNorm': 'KV norm',
-		'Attention RMSNorm': 'Attn norm',
-		'Output up-projection': 'O up',
-		'Grouped output A': 'O grp A',
-		'Group into 8': 'Group 8',
+		'Shared K': 'K Cache',
+		'Shared V': 'V Cache',
+		'Q down-projection': 'Q Down',
+		'Q up-projection': 'Q Up',
+		'KV latent projection': 'KV Latent',
+		'KV RMSNorm': 'KV Norm',
+		'Attention RMSNorm': 'RMSNorm',
+		'Output up-projection': 'Out Up',
+		'Grouped output A': 'Out Grp A',
+		'Group into 8': 'Group ×8',
 		'Flatten groups': 'Flatten',
-		'Shared expert gate': 'Sh gate',
-		'Shared expert up': 'Sh up',
-		'Shared expert down': 'Sh down',
+		'Shared expert gate': 'Shared Gate',
+		'Shared expert up': 'Shared Up',
+		'Shared expert down': 'Shared Down',
 		'MoE router': 'Router',
 		'sqrtsoftplus + top-6': 'Top-6',
-		'384 routed experts · top-6': 'Experts',
-		'Routed + shared expert': 'MoE +',
-		'FFN RMSNorm': 'FFN norm',
+		'Routed + shared': 'MoE Sum',
+		'Routed + shared expert': 'MoE Sum',
+		'FFN RMSNorm': 'RMSNorm',
 		'Window + compressed KV': 'Win+Comp KV',
 		'Compressed K RoPE': 'Comp RoPE',
-		'Compressed RMSNorm': 'Comp norm',
+		'Compressed RMSNorm': 'RMSNorm',
 		'Compressor value': 'Comp V',
-		'Compressor gate': 'Comp gate',
+		'Compressor gate': 'Comp Gate',
 		'Softmax pool': 'Pool',
 		'Shared compressed KV': 'Shared KV',
-		'Shared index top-k': 'Shared top-k',
+		'Shared index top-k': 'Shared Top-k',
 		'Index Q heads': 'Idx Q',
-		'Index K RMSNorm': 'Idx K norm',
+		'Index K RMSNorm': 'Idx K Norm',
 		'Index QKᵀ': 'Idx QKᵀ',
-		'Index top-k': 'Idx top-k',
+		'Index top-k': 'Idx Top-k',
 		'Sparse attention QKᵀ': 'Sparse QKᵀ',
 		'Output RoPE inverse': 'RoPE⁻¹',
 		'Window K RoPE': 'Win RoPE',
@@ -1217,60 +1294,60 @@ function skeletonShortLabel(node) {
 		'Engram n-gram lookup': 'Engram',
 		'Engram gate + add': 'Engram +',
 		'SiLU(gate) × up': 'SwiGLU',
-		'Patch embed': 'Patch',
-		'Patch embedding': 'Patch',
-		'Vision patch embedding': 'Patch',
-		'2D spatial pool': 'Pool 2D',
-		'2D spatial pooling': 'Pool 2D',
-		'Vision RMSNorm': 'Vis norm',
-		'Vision projector': 'Vis proj',
-		'Vision multimodal projector': 'Vis proj',
-		'ViT pre-attn norm': 'Pre-attn',
-		'ViT Q projection': 'Q proj',
-		'ViT K projection': 'K proj',
-		'ViT V projection': 'V proj',
-		'ViT Q heads': 'Q h',
-		'ViT K heads': 'K h',
-		'ViT V heads': 'V h',
+		'Patch embed': 'Patch Embed',
+		'Patch embedding': 'Patch Embed',
+		'Vision patch embedding': 'Patch Embed',
+		'2D spatial pool': '2D Pool',
+		'2D spatial pooling': '2D Pool',
+		'Vision RMSNorm': 'RMSNorm',
+		'Vision projector': 'Vision Proj',
+		'Vision multimodal projector': 'Vision Proj',
+		'ViT pre-attn norm': 'RMSNorm',
+		'ViT Q projection': 'Q Proj',
+		'ViT K projection': 'K Proj',
+		'ViT V projection': 'V Proj',
+		'ViT Q heads': 'Q Heads',
+		'ViT K heads': 'K Heads',
+		'ViT V heads': 'V Heads',
 		'ViT QKᵀ': 'QKᵀ',
-		'ViT softmax': 'softmax',
-		'ViT A · V': 'A·V',
-		'ViT attn output': 'O proj',
-		'ViT attn residual': 'attn +',
-		'ViT pre-MLP norm': 'Pre-MLP',
-		'ViT MLP up': 'MLP up',
-		'ViT MLP down': 'MLP down',
-		'ViT MLP residual': 'mlp +',
+		'ViT softmax': 'Softmax',
+		'ViT A · V': 'A · V',
+		'ViT attn output': 'Out Proj',
+		'ViT attn residual': 'Residual +',
+		'ViT pre-MLP norm': 'RMSNorm',
+		'ViT MLP up': 'MLP Up',
+		'ViT MLP down': 'MLP Down',
+		'ViT MLP residual': 'Residual +',
 		'Conv2D subsample 1': 'Conv2D 1',
 		'Conv2D subsample 2': 'Conv2D 2',
 		'Flatten freq×ch': 'Flatten',
-		'Audio input proj': 'In proj',
-		'Conformer attn norm': 'Attn norm',
-		'Audio Q proj': 'Q proj',
-		'Audio K proj': 'K proj',
-		'Audio V proj': 'V proj',
-		'Audio Q heads': 'Q h',
-		'Audio K heads': 'K h',
-		'Audio V heads': 'V h',
+		'Audio input proj': 'Audio In',
+		'Conformer attn norm': 'RMSNorm',
+		'Audio Q proj': 'Q Proj',
+		'Audio K proj': 'K Proj',
+		'Audio V proj': 'V Proj',
+		'Audio Q heads': 'Q Heads',
+		'Audio K heads': 'K Heads',
+		'Audio V heads': 'V Heads',
 		'Audio QKᵀ': 'QKᵀ',
-		'Audio softmax': 'softmax',
-		'Audio A · V': 'A·V',
-		'Audio attn output': 'O proj',
-		'Audio attn residual': 'attn +',
-		'Conformer conv norm': 'Conv norm',
-		'Depthwise Conv1D': 'DW Conv',
-		'Pointwise Conv1D': 'PW Conv',
-		'Conv residual': 'conv +',
-		'Conformer FFN norm': 'FFN norm',
-		'Conformer FFN up': 'FFN up',
-		'Conformer FFN down': 'FFN down',
-		'Conformer FFN residual': 'ffn +',
-		'Audio projector': 'Aud proj',
-		'Audio multimodal projector': 'Aud proj',
+		'Audio softmax': 'Softmax',
+		'Audio A · V': 'A · V',
+		'Audio attn output': 'Out Proj',
+		'Audio attn residual': 'Residual +',
+		'Conformer conv norm': 'RMSNorm',
+		'Depthwise Conv1D': 'Depthwise Conv',
+		'Pointwise Conv1D': 'Pointwise Conv',
+		'Conv residual': 'Residual +',
+		'Conformer FFN norm': 'RMSNorm',
+		'Conformer FFN up': 'MLP Up',
+		'Conformer FFN down': 'MLP Down',
+		'Conformer FFN residual': 'Residual +',
+		'Audio projector': 'Audio Proj',
+		'Audio multimodal projector': 'Audio Proj',
 		'Modality merge': 'Merge',
 		'Multimodal merge': 'Merge',
-		'Pre-SSM RMSNorm': 'Pre-SSM',
-		'SSM in projection': 'In proj',
+		'Pre-SSM RMSNorm': 'RMSNorm',
+		'SSM in projection': 'In Proj',
 		'Z gate slice': 'Z',
 		'X/B/C slice': 'XBC',
 		'Δt slice': 'Δt',
@@ -1278,31 +1355,35 @@ function skeletonShortLabel(node) {
 		'X slice': 'X',
 		'B slice': 'B',
 		'C slice': 'C',
-		'SSD selective scan': 'SSD scan',
-		'Selective SSM scan': 'SSM scan',
+		'SSD selective scan': 'SSD Scan',
+		'Selective SSM scan': 'SSM Scan',
 		'Gate SiLU': 'Z SiLU',
 		'Gated Y × Z': 'Y × Z',
-		'Gated RMSNorm': 'Gate norm',
-		'SSM out projection': 'Out proj',
-		'SSM residual': 'ssm +',
-		'Input projection': 'In proj',
-		'Output projection': 'Out proj',
+		'Gated RMSNorm': 'Gate Norm',
+		'SSM out projection': 'Out Proj',
+		'SSM residual': 'Residual +',
+		'Input projection': 'In Proj',
+		'Output projection': 'Out Proj',
 		'Cross-attention': 'Cross-Attn',
-		'Gated Delta scan': 'Delta scan',
-		'KDA Delta scan': 'KDA scan',
-		'Loop message blend': 'Loop blend',
+		'Gated Delta scan': 'Delta Scan',
+		'KDA Delta scan': 'KDA Scan',
+		'Loop message blend': 'Loop Blend',
 		'Gated residual': 'Gated +',
 		'ReLU²': 'ReLU²',
 		'SiTU-GLU': 'SiTU-GLU',
-		'Latent MoE down': 'Latent down',
-		'Latent MoE up': 'Latent up',
-		'Lookahead Index top-k': 'Lookahead idx',
-		'Repeat MQA KV': 'MQA rep',
+		'Latent MoE down': 'Latent Down',
+		'Latent MoE up': 'Latent Up',
+		'Lookahead Index top-k': 'Lookahead Idx',
+		'Repeat MQA KV': 'Repeat KV',
 		'Decay α gate': 'Decay α',
 		'Write β gate': 'Beta β',
 	};
 	if (labels[label]) return labels[label];
-	if (/residual in$/i.test(label)) return 'Residual in';
+	if (/^Sliding mask/i.test(label)) return 'Slide Mask';
+	if (/^\d+\s+.*experts/i.test(label)) return 'MoE Experts';
+	if (/residual in$/i.test(label)) return 'Layer In';
+	if (node.op === 'rmsnorm' && /(pre-|post-|attn|ffn|norm)/i.test(label) && !/final|q |k |v |kv|gate|idx|index/i.test(label)) return 'RMSNorm';
+	if (node.op === 'layernorm' && /(pre-|post-|attn|ffn|norm)/i.test(label) && !/final/i.test(label)) return 'LayerNorm';
 	return label;
 }
 
@@ -1373,20 +1454,31 @@ function focusColumnForLayerEntry(entry) {
 }
 
 function clearScene() {
+	cameraFocusAnim = null;
 	hideTooltip();
 	closeInspector();
 	stopFlowTimer();
 	clearFlowPulses();
 	clearLayerMapHighlight();
-	// Rescue #llm-layer-map before labelRenderer.domElement.replaceChildren() clears world labels
+	if (tokenJourneyEl) clearJourneyHighlight(tokenJourneyEl);
+	// Rescue #llm-model-card & #llm-layer-map before labelRenderer.domElement.replaceChildren() clears world labels
+	if (modelCard && headStack && modelCard.parentElement !== headStack) {
+		headStack.appendChild(modelCard);
+	}
+	if (modelCard) {
+		modelCard.classList.remove('is-world-anchored');
+	}
 	if (layerMapContainer && headStack && layerMapContainer.parentElement !== headStack) {
 		headStack.appendChild(layerMapContainer);
 	}
 	if (layerMapContainer) {
 		layerMapContainer.classList.remove('is-world-anchored');
-		layerMapContainer.style.removeProperty('--layer-map-scale');
+	}
+	if (headStack && modelCard && layerMapContainer && modelCard.parentElement === headStack && layerMapContainer.parentElement === headStack) {
+		headStack.insertBefore(modelCard, layerMapContainer);
 	}
 	layerMapWorldObj = null;
+	worldHeaderInner = null;
 	currentLayerMapScale = 1;
 	flowEdgeVisuals.clear();
 	edgeVisualsByNode.clear();
@@ -1416,7 +1508,7 @@ function finalizeBuild() {
 	isDragging = false;
 	currentLabelScale = 1;
 	stage.style.setProperty('--label-scale', '1');
-	showModelCard();
+	if (!modelCardHidden) showModelCard();
 	resize();
 }
 
@@ -2144,7 +2236,7 @@ function renderSkeleton(skeleton) {
 		const baseOpacity = isSharedKv
 			? (currentTheme === 'light' ? 0.78 : 0.72)
 			: isResidual
-				? (currentTheme === 'light' ? 0.86 : 0.78)
+				? (currentTheme === 'light' ? 0.90 : 0.86)
 				: (currentTheme === 'light' ? 0.78 : 0.68);
 
 		const sourceHeads = source.headInfo ? source.headInfo.slabs : 1;
@@ -2375,7 +2467,7 @@ function renderSkeleton(skeleton) {
 			onSelectLayer: focusColumnForLayerEntry,
 			onTogglePin: () => {
 				layerMapPinned = !layerMapPinned;
-				mountLayerMapInMode();
+				mountHeaderOverlays();
 				if (!hasInteracted) configureCamera();
 			},
 			onHide: () => {
@@ -2416,9 +2508,10 @@ function renderSkeleton(skeleton) {
 			`${totalLayers} layers · ${nodes.length} ops · ${edges.length} edges`,
 			`${tensorCount} tensor shapes · ${representative ? `${presentLayers.length} variants + ${totalLayers}-layer map` : `${presentLayers.length} layers`} · seq ${sequenceLength}`,
 		];
-	updateModelCard(modelName, cardLines);
+	updateModelCard(modelName, cardLines, buildContextRopeInfo(skeleton));
 	updateHeadToggle(skeleton);
 	finalizeBuild();
+	renderCurrentTokenJourney(skeleton);
 
 	// Run real-time verification (preserving any extra HF checkpoint checks)
 	const extraChecks = currentVerification && Array.isArray(currentVerification.checks)
@@ -2431,9 +2524,194 @@ function renderSkeleton(skeleton) {
 
 /* --- Camera & Viewport Sizing ------------------------------------ */
 
-function mountLayerMapInMode() {
+function formatCompactContext(n) {
+	if (!Number.isFinite(n) || n <= 0) return '—';
+	if (n >= 1000000) {
+		const mBin = n / 1048576;
+		if (Math.abs(mBin - Math.round(mBin)) < 0.01) return `${Math.round(mBin)}M`;
+		const mDec = n / 1e6;
+		return mDec >= 10 ? `${Math.round(mDec)}M` : `${Number(mDec.toFixed(1))}M`;
+	}
+	if (n >= 1024) {
+		const kBin = n / 1024;
+		if (Math.abs(kBin - Math.round(kBin)) < 0.01) return `${Math.round(kBin)}K`;
+		const kDec = n / 1000;
+		return kDec >= 10 ? `${Math.round(kDec)}K` : `${Number(kDec.toFixed(1))}K`;
+	}
+	return Math.round(n).toLocaleString();
+}
+
+function ropeMaxWavelength(theta, dRot) {
+	const d = Math.max(2, Number(dRot) || 2);
+	return 2 * Math.PI * Math.pow(Math.max(10, theta), (d - 2) / d);
+}
+
+function buildContextRopeInfo(skeleton) {
+	if (!skeleton || !skeleton.model) return null;
+	const cfg = skeleton.model.config || {};
+	const nodes = (skeleton.graph && Array.isArray(skeleton.graph.nodes)) ? skeleton.graph.nodes : [];
+	const cardLines = Array.isArray(skeleton.model.card_lines) ? skeleton.model.card_lines : [];
+	const archText = [skeleton.model.name, skeleton.model.architecture, skeleton.model.layer_map_title, ...cardLines]
+		.filter(Boolean)
+		.join(' ');
+	const sampleT = (skeleton.input && Number.isFinite(skeleton.input.sequence_length))
+		? skeleton.input.sequence_length
+		: (Number.isFinite(skeleton.model.sequence_length) ? skeleton.model.sequence_length : 12);
+
+	const ropeNodes = nodes.filter((n) => n && n.op === 'rope' && !(n.attrs && n.attrs.inverse));
+	const posNode = nodes.find((n) => n && (n.id === 'embed.position_lookup' || n.op === 'positional_embedding'));
+	const hasSsm = nodes.some((n) => n && (n.op === 'ssm_scan' || n.op === 'mamba_scan'));
+	const hasAttn = nodes.some((n) => n && (n.op === 'qk_dot' || n.op === 'sparse_attention' || n.op === 'flash_attn'));
+
+	const rawMaxCtx = cfg.max_position_embeddings ?? cfg.block_size ?? cfg.n_positions ?? cfg.n_ctx ?? skeleton.model.n_ctx ?? posNode?.attrs?.block_size ?? null;
+	const maxCtx = Number.isFinite(Number(rawMaxCtx)) && Number(rawMaxCtx) > 0 ? Number(rawMaxCtx) : null;
+	const slidingWin = cfg.sliding_window ?? cfg.local_attention_window ?? null;
+	const hasNoPE = Boolean(cfg.global_nope || /\bNoPE\b/i.test(archText));
+	const ropeScaling = (cfg.rope_scaling && typeof cfg.rope_scaling === 'object') ? cfg.rope_scaling : null;
+
+	// Case 1: Pure SSM (no fixed context or RoPE limit)
+	if (hasSsm && !hasAttn && ropeNodes.length === 0) {
+		const stateN = cfg.state_size || 128;
+		return {
+			summary: `Max ctx: Unbounded (O(T)) · Recurrent SSM state (N=${stateN}, no RoPE)`,
+			toggleLabel: 'Context math',
+			detailLines: [
+				`Pure recurrent state hₜ = Aₜhₜ₋₁ + Bₜxₜ (N=${stateN}) compresses history into fixed state without position tables or RoPE phase wrap.`,
+				`Practical horizon is limited by memory decay over distance; rendered graph dims use sample length T=${sampleT}.`,
+			],
+		};
+	}
+
+	// Case 2: Learned positional table (GPT-2 / nano-gpt)
+	if (cfg.uses_rope === false || (posNode && ropeNodes.length === 0)) {
+		const ctxVal = maxCtx || 1024;
+		const dModel = cfg.n_embd || cfg.hidden_size || posNode?.attrs?.embedding_dim || 'd';
+		return {
+			summary: `Max ctx: ${formatCompactContext(ctxVal)} (${ctxVal.toLocaleString()} tok) · Learned pos table Wₚₑ[${ctxVal} × ${dModel}]`,
+			toggleLabel: 'Pos math',
+			detailLines: [
+				`Trained absolute lookup table Wₚₑ[${ctxVal} × ${dModel}] assigns a unique vector to positions 0..${ctxVal - 1}.`,
+				`Hard ceiling at ${ctxVal.toLocaleString()} tokens (no RoPE relative phase formula); graph dims use sample length T=${sampleT}.`,
+			],
+		};
+	}
+
+	// Collect unique RoPE parameterizations from graph nodes and config
+	const defaultHeadDim = Number(cfg.head_dim || 128);
+	const ropeVariants = [];
+	const seenKey = new Set();
+	for (const rn of ropeNodes) {
+		const attrs = rn.attrs || {};
+		const theta = Number(attrs.theta || cfg.rope_theta || 0);
+		if (!theta) continue;
+		const partial = Number(attrs.partial_rotary_factor || cfg.partial_rotary_factor || 1);
+		const hDim = Number(attrs.head_dim || (theta >= 100000 && cfg.global_head_dim ? cfg.global_head_dim : defaultHeadDim));
+		const dRot = Math.max(2, Math.round(hDim * partial));
+		const isWin = Boolean(attrs.window || /window/i.test(String(rn.id || '')));
+		const key = `${theta}:${dRot}:${isWin}`;
+		if (!seenKey.has(key)) {
+			seenKey.add(key);
+			ropeVariants.push({
+				theta,
+				partial,
+				headDim: hDim,
+				dRot,
+				window: attrs.window || (isWin ? slidingWin : null),
+				lambda: ropeMaxWavelength(theta, dRot),
+			});
+		}
+	}
+	if (ropeVariants.length === 0 && cfg.uses_rope !== false && cfg.rope_theta) {
+		const theta = Number(cfg.rope_theta);
+		const partial = Number(cfg.partial_rotary_factor || 1);
+		const dRot = Math.max(2, Math.round(defaultHeadDim * partial));
+		ropeVariants.push({ theta, partial, headDim: defaultHeadDim, dRot, window: null, lambda: ropeMaxWavelength(theta, dRot) });
+		if (cfg.rope_theta_global && Number(cfg.rope_theta_global) !== theta) {
+			const gt = Number(cfg.rope_theta_global);
+			const gd = Number(cfg.global_head_dim || defaultHeadDim);
+			const gdRot = Math.max(2, Math.round(gd * partial));
+			ropeVariants.push({ theta: gt, partial, headDim: gd, dRot: gdRot, window: null, lambda: ropeMaxWavelength(gt, gdRot) });
+		}
+	}
+	ropeVariants.sort((a, b) => a.theta - b.theta);
+
+	// Case 3: Hybrid SWA RoPE + Global NoPE (e.g., Amazon Ergo)
+	if (hasNoPE && ropeVariants.length >= 1) {
+		const rv = ropeVariants[0];
+		const ctxText = maxCtx ? `${formatCompactContext(maxCtx)}` : `≥ ${formatCompactContext(rv.lambda)}`;
+		const swaText = slidingWin ? `SWA-${slidingWin} RoPE` : 'Local RoPE';
+		return {
+			summary: `Max ctx: ${ctxText} · ${swaText} (θ=${formatCompactContext(rv.theta)}, λₘₐₓ≈${formatCompactContext(rv.lambda)}) + Global NoPE`,
+			toggleLabel: 'RoPE math',
+			detailLines: [
+				`RoPE slowest wavelength: λₘₐₓ = 2π · θ^((dᵣₒₜ−2)/dᵣₒₜ) = 2π · ${rv.theta.toLocaleString()}^(${rv.dRot - 2}/${rv.dRot}) ≈ ${Math.round(rv.lambda).toLocaleString()} tok (local SWA W=${slidingWin || 'local'}).`,
+				`Global NoPE layers omit rotation so phase wrap never caps the ${maxCtx ? formatCompactContext(maxCtx) : 'long'} global window; rendered tensor dims use T=${sampleT}.`,
+			],
+		};
+	}
+
+	// Case 4: Dual-base RoPE (e.g., Gemma 4, DeepSeek V4.1)
+	if (ropeVariants.length >= 2) {
+		const localRv = ropeVariants[0];
+		const globalRv = ropeVariants[ropeVariants.length - 1];
+		const ctxLabel = maxCtx ? formatCompactContext(maxCtx) : `~${formatCompactContext(globalRv.lambda)} (λₘₐₓ)`;
+		const rotPct = globalRv.partial < 1 ? ` (${Math.round(globalRv.partial * 100)}% · dᵣₒₜ=${globalRv.dRot})` : ` (dᵣₒₜ=${globalRv.dRot})`;
+		return {
+			summary: `Max ctx: ${ctxLabel} · Full θ=${formatCompactContext(globalRv.theta)}${rotPct} → λₘₐₓ≈${formatCompactContext(globalRv.lambda)} · Local θ=${formatCompactContext(localRv.theta)}`,
+			toggleLabel: 'RoPE math',
+			detailLines: [
+				`Global base: λₘₐₓ = 2π · ${globalRv.theta.toLocaleString()}^(${globalRv.dRot - 2}/${globalRv.dRot}) ≈ ${Math.round(globalRv.lambda).toLocaleString()} tok before lowest-freq pair wraps 2π.`,
+				`Local/SWA base: λₘₐₓ = 2π · ${localRv.theta.toLocaleString()}^(${localRv.dRot - 2}/${localRv.dRot}) ≈ ${Math.round(localRv.lambda).toLocaleString()} tok (W=${localRv.window || slidingWin || 'local'}); graph dims use T=${sampleT}.`,
+			],
+		};
+	}
+
+	// Case 5: Single-base RoPE (standard HF models, llama.cpp bridge, YaRN/linear scaling)
+	if (ropeVariants.length === 1) {
+		const rv = ropeVariants[0];
+		const factor = ropeScaling && Number(ropeScaling.factor) > 1 ? Number(ropeScaling.factor) : 1;
+		const effLambda = rv.lambda * factor;
+		const ctxLabel = maxCtx ? formatCompactContext(maxCtx) : `~${formatCompactContext(effLambda)} (λₘₐₓ)`;
+		const scaleStr = factor > 1 ? ` · ${ropeScaling.type || 'scaled'} ×${factor}` : '';
+		const rotStr = rv.partial < 1 ? ` · ${Math.round(rv.partial * 100)}% rot (dᵣₒₜ=${rv.dRot})` : ` (dᵣₒₜ=${rv.dRot})`;
+		const baseCtxNote = ropeScaling?.original_max_position_embeddings
+			? `Scaled context: ${ropeScaling.original_max_position_embeddings.toLocaleString()} × ${factor} (${ropeScaling.type || 'scaling'}) → ${maxCtx ? maxCtx.toLocaleString() : Math.round(effLambda).toLocaleString()} tok.`
+			: `Configured ceiling: ${maxCtx ? `${maxCtx.toLocaleString()} tokens` : 'unbounded by fixed table'}; rendered graph dims use sample T=${sampleT}.`;
+		return {
+			summary: `Max ctx: ${ctxLabel} · RoPE θ=${formatCompactContext(rv.theta)}${rotStr}, λₘₐₓ≈${formatCompactContext(rv.lambda)}${scaleStr}`,
+			toggleLabel: 'RoPE math',
+			detailLines: [
+				`RoPE max period: λₘₐₓ = 2π · θ^((dᵣₒₜ−2)/dᵣₒₜ) = 2π · ${rv.theta.toLocaleString()}^(${rv.dRot - 2}/${rv.dRot}) ≈ ${Math.round(rv.lambda).toLocaleString()} tok${factor > 1 ? ` (×${factor} → ≈${Math.round(effLambda).toLocaleString()})` : ''}.`,
+				baseCtxNote,
+			],
+		};
+	}
+
+	// Case 6: Config context length known without explicit RoPE attrs (hybrid/linear/frontier presets)
+	if (maxCtx) {
+		let mechanism = 'RoPE base scaling';
+		if (/DeltaNet|KDA/i.test(archText)) mechanism = 'Linear DeltaNet/KDA + Full Attention';
+		else if (/MSA2|Sparse/i.test(archText)) mechanism = 'Sparse Top-k Index + MFlashKV';
+		else if (slidingWin) mechanism = `SWA-${slidingWin} + Global GQA`;
+		return {
+			summary: `Max ctx: ${formatCompactContext(maxCtx)} (${maxCtx.toLocaleString()} tok) · ${mechanism}`,
+			toggleLabel: 'Context math',
+			detailLines: [
+				`Configured max_position_embeddings = ${maxCtx.toLocaleString()} tokens (${mechanism}).`,
+				`Long context keeps RoPE slowest period λₘₐₓ = 2π·θ^((dᵣₒₜ−2)/dᵣₒₜ) ≥ max_ctx or uses linear/sparse KV compression; rendered graph dims use T=${sampleT}.`,
+			],
+		};
+	}
+
+	return null;
+}
+
+function mountHeaderOverlays() {
 	if (layerMapWorldObj) {
-		if (headStack && layerMapContainer && layerMapContainer.parentElement !== headStack) {
+		if (modelCard && headStack && modelCard.parentElement !== headStack) {
+			headStack.appendChild(modelCard);
+		}
+		if (layerMapContainer && headStack && layerMapContainer.parentElement !== headStack) {
 			headStack.appendChild(layerMapContainer);
 		}
 		if (layerMapWorldObj.element && layerMapWorldObj.element.parentNode) {
@@ -2442,26 +2720,65 @@ function mountLayerMapInMode() {
 		modelGroup.remove(layerMapWorldObj);
 		layerMapWorldObj = null;
 	}
-	if (!layerMapContainer) return;
+	worldHeaderInner = null;
 
-	const shouldShow = hasLayerSchedule && !layerMapHidden;
-	layerMapContainer.hidden = !shouldShow;
-	setLayerMapPinnedState(layerMapContainer, layerMapPinned);
+	const showCard = Boolean(modelCard && !modelCardHidden);
+	const showMap = Boolean(layerMapContainer && hasLayerSchedule && !layerMapHidden);
 
-	if (layerMapPinned || !shouldShow) {
-		if (headStack && layerMapContainer.parentElement !== headStack) {
+	if (modelCard) {
+		modelCard.hidden = !showCard;
+		modelCard.classList.toggle('is-hidden', !showCard);
+	}
+	if (modelCardToggleButton) {
+		modelCardToggleButton.hidden = !modelCardHidden;
+	}
+	if (modelCardPinBtn) {
+		modelCardPinBtn.classList.toggle('is-pinned', modelCardPinned);
+		modelCardPinBtn.setAttribute('aria-pressed', String(modelCardPinned));
+		modelCardPinBtn.textContent = modelCardPinned ? 'Pinned' : 'Pin';
+		modelCardPinBtn.title = modelCardPinned ? 'Unpin model card back into the 3D scene' : 'Pin model card to top HUD';
+	}
+	if (layerMapContainer) {
+		layerMapContainer.hidden = !showMap;
+		setLayerMapPinnedState(layerMapContainer, layerMapPinned);
+	}
+
+	// Keep pinned or hidden elements parked inside .llm-head-stack
+	if (headStack) {
+		if (modelCard && (modelCardPinned || !showCard)) {
+			modelCard.classList.remove('is-world-anchored');
+			headStack.appendChild(modelCard);
+		}
+		if (layerMapContainer && (layerMapPinned || !showMap)) {
+			layerMapContainer.classList.remove('is-world-anchored');
 			headStack.appendChild(layerMapContainer);
 		}
-		layerMapContainer.classList.remove('is-world-anchored');
-		layerMapContainer.style.setProperty('--layer-map-scale', '1');
+		if (modelCard && layerMapContainer && modelCard.parentElement === headStack && layerMapContainer.parentElement === headStack) {
+			headStack.insertBefore(modelCard, layerMapContainer);
+		}
+	}
+
+	const worldCard = showCard && !modelCardPinned;
+	const worldMap = showMap && !layerMapPinned;
+	if (!worldCard && !worldMap) {
 		currentLayerMapScale = 1;
 		return;
 	}
 
 	const worldWrap = document.createElement('div');
 	worldWrap.className = 'llm-layer-map-world';
-	layerMapContainer.classList.add('is-world-anchored');
-	worldWrap.appendChild(layerMapContainer);
+	const inner = document.createElement('div');
+	inner.className = 'llm-world-header-inner';
+	if (worldCard && modelCard) {
+		modelCard.classList.add('is-world-anchored');
+		inner.appendChild(modelCard);
+	}
+	if (worldMap && layerMapContainer) {
+		layerMapContainer.classList.add('is-world-anchored');
+		inner.appendChild(layerMapContainer);
+	}
+	worldWrap.appendChild(inner);
+	worldHeaderInner = inner;
 	// Attach into labelRenderer now so offsetHeight measures accurately before first frame
 	labelRenderer.domElement.appendChild(worldWrap);
 
@@ -2475,11 +2792,11 @@ function mountLayerMapInMode() {
 		? THREE.MathUtils.clamp(initialDistance / distance, 0.25, 2.4)
 		: 1;
 	currentLayerMapScale = scale;
-	layerMapContainer.style.setProperty('--layer-map-scale', scale.toFixed(3));
+	inner.style.setProperty('--layer-map-scale', scale.toFixed(3));
 }
 
 function syncLayerMapVisibility(refit = true) {
-	mountLayerMapInMode();
+	mountHeaderOverlays();
 	if (layerMapToggleButton) {
 		layerMapToggleButton.hidden = !hasLayerSchedule;
 		layerMapToggleButton.textContent = layerMapHidden ? 'Show layer map' : 'Hide layer map';
@@ -2535,7 +2852,7 @@ function syncModalityControls() {
 	}
 }
 
-function updateModelCard(title, lines) {
+function updateModelCard(title, lines, ctxInfo = null) {
 	if (!modelCard) return;
 	const titleEl = modelCard.querySelector('.llm-model-title');
 	const statsEl = modelCard.querySelector('.llm-model-stats');
@@ -2548,23 +2865,44 @@ function updateModelCard(title, lines) {
 			statsEl.append(span);
 		}
 	}
-	showModelCard();
+	if (modelCtxWrap && modelCtxSummary && modelCtxToggle && modelCtxDetail) {
+		if (ctxInfo && ctxInfo.summary) {
+			modelCtxWrap.hidden = false;
+			modelCtxSummary.textContent = ctxInfo.summary;
+			modelCtxToggle.textContent = ctxInfo.toggleLabel || 'RoPE math';
+			modelCtxToggle.setAttribute('aria-expanded', 'false');
+			modelCtxDetail.hidden = true;
+			modelCtxDetail.replaceChildren();
+			for (const dLine of ctxInfo.detailLines || []) {
+				const p = document.createElement('div');
+				p.textContent = dLine;
+				modelCtxDetail.append(p);
+			}
+			modelCtxToggle.hidden = !(ctxInfo.detailLines && ctxInfo.detailLines.length);
+		} else {
+			modelCtxWrap.hidden = true;
+		}
+	}
+	if (!modelCardHidden) showModelCard();
 }
 
 function hideModelCard() {
-	if (modelCard) modelCard.classList.add('is-hidden');
+	modelCardHidden = true;
+	mountHeaderOverlays();
 }
 
 function showModelCard() {
-	if (modelCard) modelCard.classList.remove('is-hidden');
+	modelCardHidden = false;
+	mountHeaderOverlays();
 }
 
 function configureCamera() {
+	cameraFocusAnim = null;
 	const isMobile = stage.clientWidth <= 800;
 	const bounds = viewBounds.clone();
 	for (const line of sectionLines) line.visible = !isMobile;
-	const worldMapVisible = !layerMapPinned && hasLayerSchedule && !layerMapHidden && Boolean(layerMapWorldObj);
-	if (worldMapVisible) {
+	const worldHeaderVisible = Boolean(layerMapWorldObj && worldHeaderInner);
+	if (worldHeaderVisible) {
 		bounds.max.y = Math.max(bounds.max.y, layerMapAnchorPos.y + 4);
 	}
 	const size = bounds.getSize(new THREE.Vector3());
@@ -2573,10 +2911,11 @@ function configureCamera() {
 
 	// Dynamically reserve exact pixel height for #llm-model-card + #llm-layer-map (HUD or world-anchored) & legend
 	const viewportH = Math.max(320, stage.clientHeight);
-	const worldMapHeightPx = worldMapVisible ? ((layerMapContainer?.offsetHeight || 96) + 18) : 0;
-	const hudTopPx = (headStack ? (headStack.offsetHeight + 28) : 96) + worldMapHeightPx;
+	const worldHeaderHeightPx = worldHeaderVisible ? ((worldHeaderInner.offsetHeight || 110) + 18) : 0;
+	const headStackHeightPx = headStack && headStack.offsetHeight > 0 ? (headStack.offsetHeight + 22) : 14;
+	const hudTopPx = headStackHeightPx + worldHeaderHeightPx;
 	const hudBottomPx = 76;
-	const availFrac = THREE.MathUtils.clamp(1 - (hudTopPx + hudBottomPx) / viewportH, 0.44, 0.88);
+	const availFrac = THREE.MathUtils.clamp(1 - (hudTopPx + hudBottomPx) / viewportH, 0.42, 0.88);
 
 	const effectiveW = branchView3D ? (size.x * 0.912 + size.z * 0.410) : size.x;
 	const fitHeight = (size.y / availFrac) / (2 * Math.tan(verticalFov / 2));
@@ -2604,8 +2943,8 @@ function configureCamera() {
 	currentLabelScale = 1;
 	stage.style.setProperty('--label-scale', '1');
 	currentLayerMapScale = 1;
-	if (layerMapContainer) {
-		layerMapContainer.style.setProperty('--layer-map-scale', '1');
+	if (worldHeaderInner) {
+		worldHeaderInner.style.setProperty('--layer-map-scale', '1');
 	}
 }
 
@@ -2737,11 +3076,335 @@ function highlightInspectedConnections(mesh) {
 	}
 }
 
+function fmtStatNum(value) {
+	if (!Number.isFinite(value)) return '—';
+	const abs = Math.abs(value);
+	if (abs >= 100) return value.toFixed(1);
+	if (abs >= 10) return value.toFixed(2);
+	return value.toFixed(3);
+}
+
+function fmtSparsityPct(value) {
+	if (!Number.isFinite(value)) return '—';
+	const pct = value <= 1 ? value * 100 : value;
+	return `${pct.toFixed(1)}%`;
+}
+
+function buildLiveSparklineSvg(values) {
+	const ns = 'http://www.w3.org/2000/svg';
+	const w = 280;
+	const h = 54;
+	const padX = 6;
+	const padY = 6;
+	const midY = h / 2;
+	const maxBarH = (h / 2) - padY;
+
+	const svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+	svg.setAttribute('class', 'llm-live-spark-svg');
+	svg.setAttribute('role', 'img');
+	svg.setAttribute('aria-label', 'Activation sample distribution');
+
+	const baseline = document.createElementNS(ns, 'line');
+	baseline.setAttribute('x1', String(padX));
+	baseline.setAttribute('x2', String(w - padX));
+	baseline.setAttribute('y1', String(midY));
+	baseline.setAttribute('y2', String(midY));
+	baseline.setAttribute('stroke', currentTheme === 'dark' ? 'rgba(148,163,184,0.32)' : 'rgba(100,116,139,0.32)');
+	baseline.setAttribute('stroke-width', '1');
+	baseline.setAttribute('stroke-dasharray', '2 2');
+	svg.appendChild(baseline);
+
+	const nums = values.map((v) => Number(v)).filter((v) => Number.isFinite(v));
+	if (!nums.length) return svg;
+
+	const absMax = Math.max(1e-6, ...nums.map((v) => Math.abs(v)));
+	const usableW = w - padX * 2;
+	const step = usableW / nums.length;
+	const barW = Math.max(2, step * 0.62);
+	const posColor = currentTheme === 'dark' ? '#34d399' : '#059669';
+	const negColor = currentTheme === 'dark' ? '#fb923c' : '#d97706';
+	const lineColor = currentTheme === 'dark' ? '#60a5fa' : '#2563eb';
+	const pts = [];
+
+	nums.forEach((val, idx) => {
+		const norm = THREE.MathUtils.clamp(val / absMax, -1, 1);
+		const cx = padX + (idx + 0.5) * step;
+		const bh = Math.max(1.2, Math.abs(norm) * maxBarH);
+		const y = norm >= 0 ? midY - bh : midY;
+		const rect = document.createElementNS(ns, 'rect');
+		rect.setAttribute('x', (cx - barW / 2).toFixed(2));
+		rect.setAttribute('y', y.toFixed(2));
+		rect.setAttribute('width', barW.toFixed(2));
+		rect.setAttribute('height', bh.toFixed(2));
+		rect.setAttribute('rx', '1');
+		rect.setAttribute('fill', norm >= 0 ? posColor : negColor);
+		rect.setAttribute('fill-opacity', '0.78');
+		svg.appendChild(rect);
+		pts.push(`${cx.toFixed(2)},${(midY - norm * maxBarH).toFixed(2)}`);
+	});
+
+	if (pts.length >= 2) {
+		const poly = document.createElementNS(ns, 'polyline');
+		poly.setAttribute('fill', 'none');
+		poly.setAttribute('stroke', lineColor);
+		poly.setAttribute('stroke-width', '1.35');
+		poly.setAttribute('stroke-linejoin', 'round');
+		poly.setAttribute('stroke-linecap', 'round');
+		poly.setAttribute('points', pts.join(' '));
+		svg.appendChild(poly);
+	}
+	return svg;
+}
+
+function renderInspectorLiveTensor(data) {
+	if (!inspectorLiveWrap || !inspectorLiveContent) return;
+	inspectorLiveContent.replaceChildren();
+
+	const tokenPos = Number.isFinite(data?.token_pos) ? data.token_pos : (liveBridge.selectedTokenPos ?? 0);
+	const tokObj = Array.isArray(liveBridge.tokens)
+		? liveBridge.tokens.find((t) => (t.pos ?? -1) === tokenPos) || liveBridge.tokens[tokenPos]
+		: null;
+	const tokLabel = tokObj && tokObj.text !== undefined ? ` "${tokObj.text}"` : '';
+	const shapeLabel = Array.isArray(data?.shape) && data.shape.length ? `[${data.shape.join(', ')}]` : '';
+	const dtypeLabel = data?.dtype ? ` · ${data.dtype}` : '';
+	if (inspectorLiveMeta) {
+		inspectorLiveMeta.textContent = `tok #${tokenPos}${tokLabel}${dtypeLabel}${shapeLabel ? ` · ${shapeLabel}` : ''}`;
+	}
+
+	// 1. Stat grid: RMS, Min, Max, Mean, Sparsity
+	const grid = document.createElement('div');
+	grid.className = 'llm-live-stats-grid';
+	const stats = [
+		['RMS', fmtStatNum(data?.rms)],
+		['Min', fmtStatNum(data?.min)],
+		['Max', fmtStatNum(data?.max)],
+		['Mean', fmtStatNum(data?.mean)],
+		['Sparsity', fmtSparsityPct(data?.sparsity)],
+	];
+	for (const [k, v] of stats) {
+		const cell = document.createElement('div');
+		cell.className = 'llm-live-stat';
+		const kEl = document.createElement('span');
+		kEl.className = 'llm-live-stat-k';
+		kEl.textContent = k;
+		const vEl = document.createElement('span');
+		vEl.className = 'llm-live-stat-v';
+		vEl.textContent = v;
+		cell.append(kEl, vEl);
+		grid.append(cell);
+	}
+	inspectorLiveContent.append(grid);
+
+	// 2. Sparkline / activation bar chart from sample_values
+	if (Array.isArray(data?.sample_values) && data.sample_values.length) {
+		const block = document.createElement('div');
+		block.className = 'llm-live-block';
+		const sub = document.createElement('div');
+		sub.className = 'llm-live-subhead';
+		const title = document.createElement('span');
+		title.textContent = `Activation samples (${data.sample_values.length} pts)`;
+		const range = document.createElement('span');
+		range.textContent = `[${fmtStatNum(data?.min)}, ${fmtStatNum(data?.max)}]`;
+		sub.append(title, range);
+		block.append(sub, buildLiveSparklineSvg(data.sample_values));
+		inspectorLiveContent.append(block);
+	}
+
+	// 3. Active MoE expert chips
+	if (Array.isArray(data?.active_experts) && data.active_experts.length) {
+		const block = document.createElement('div');
+		block.className = 'llm-live-block';
+		const sub = document.createElement('div');
+		sub.className = 'llm-live-subhead';
+		const title = document.createElement('span');
+		title.textContent = 'Active MoE experts';
+		sub.append(title);
+		const chips = document.createElement('div');
+		chips.className = 'llm-live-experts';
+		for (const exp of data.active_experts) {
+			const chip = document.createElement('span');
+			chip.className = 'llm-live-expert-chip';
+			if (exp && typeof exp === 'object') {
+				const id = exp.id ?? exp.expert ?? '?';
+				const wt = Number.isFinite(exp.weight) ? ` (${exp.weight.toFixed(2)})` : '';
+				chip.textContent = `#${id}${wt}`;
+			} else {
+				chip.textContent = `#${exp}`;
+			}
+			chips.append(chip);
+		}
+		block.append(sub, chips);
+		inspectorLiveContent.append(block);
+	}
+
+	// 4. Attention weight bars
+	const attnRows = [];
+	if (data?.attn_weights && Array.isArray(data.attn_weights.tokens) && Array.isArray(data.attn_weights.scores)) {
+		const len = Math.min(data.attn_weights.tokens.length, data.attn_weights.scores.length);
+		for (let i = 0; i < len; i++) {
+			attnRows.push({
+				token: String(data.attn_weights.tokens[i]),
+				score: Number(data.attn_weights.scores[i]) || 0,
+			});
+		}
+	} else if (Array.isArray(data?.attn_weights)) {
+		for (const item of data.attn_weights) {
+			if (!item) continue;
+			attnRows.push({
+				token: String(item.token ?? `#${item.pos ?? '?'}`),
+				score: Number(item.score ?? item.weight ?? 0),
+			});
+		}
+	}
+	if (attnRows.length) {
+		const block = document.createElement('div');
+		block.className = 'llm-live-block';
+		const sub = document.createElement('div');
+		sub.className = 'llm-live-subhead';
+		const title = document.createElement('span');
+		title.textContent = 'Attention weights';
+		sub.append(title);
+		const list = document.createElement('div');
+		list.className = 'llm-live-attn-list';
+		const maxScore = Math.max(0.01, ...attnRows.map((r) => r.score));
+		for (const row of attnRows.slice(0, 12)) {
+			const rowEl = document.createElement('div');
+			rowEl.className = 'llm-live-attn-row';
+			const tokEl = document.createElement('span');
+			tokEl.className = 'llm-live-attn-tok';
+			tokEl.textContent = `"${row.token}"`;
+			tokEl.title = row.token;
+			const track = document.createElement('div');
+			track.className = 'llm-live-attn-track';
+			const fill = document.createElement('div');
+			fill.className = 'llm-live-attn-fill';
+			fill.style.width = `${THREE.MathUtils.clamp((row.score / Math.max(1, maxScore)) * 100, 2, 100).toFixed(1)}%`;
+			track.append(fill);
+			const valEl = document.createElement('span');
+			valEl.className = 'llm-live-attn-val';
+			valEl.textContent = row.score.toFixed(2);
+			rowEl.append(tokEl, track, valEl);
+			list.append(rowEl);
+		}
+		block.append(sub, list);
+		inspectorLiveContent.append(block);
+	}
+
+	// 5. Top 10 / Top 20 Next Tokens at LM Head / Output nodes
+	const rawTopTokens = Array.isArray(data?.top_tokens) && data.top_tokens.length
+		? data.top_tokens
+		: (liveBridge.finalTopProbs && liveBridge.finalTopProbs.length && (
+			(data?.node_id && /final\.|output\.|lm_head|logits|softcap|argmax/i.test(data.node_id))
+			|| (inspectedMesh?.userData?.explanation?.subtitle || '').includes('Output Head')
+		) ? liveBridge.finalTopProbs : []);
+
+	if (rawTopTokens.length) {
+		const block = document.createElement('div');
+		block.className = 'llm-live-block';
+		const sub = document.createElement('div');
+		sub.className = 'llm-live-subhead';
+		const title = document.createElement('span');
+		const list = document.createElement('div');
+		list.className = 'llm-live-topk-list';
+
+		const drawRows = () => {
+			const limit = inspectorTopKLimit === 20 && rawTopTokens.length > 10 ? 20 : 10;
+			const shown = rawTopTokens.slice(0, limit);
+			title.textContent = `Top ${shown.length} Next Tokens`;
+			list.replaceChildren();
+			const maxProb = Math.max(0.01, ...shown.map((t) => Number(t?.prob) || 0));
+			shown.forEach((entry, idx) => {
+				const row = document.createElement('div');
+				row.className = `llm-live-topk-row${idx === 0 ? ' is-top' : ''}`;
+				const rankEl = document.createElement('span');
+				rankEl.className = 'llm-live-topk-rank';
+				rankEl.textContent = `#${idx + 1}`;
+				const rawTok = String(entry?.token ?? '');
+				const tokDisp = rawTok.replace(/\n/g, '\\n') || ' ';
+				const tokEl = document.createElement('span');
+				tokEl.className = 'llm-live-attn-tok';
+				tokEl.textContent = `"${tokDisp}"`;
+				const prob = Number(entry?.prob) || 0;
+				const track = document.createElement('div');
+				track.className = 'llm-live-attn-track';
+				const fill = document.createElement('div');
+				fill.className = 'llm-live-attn-fill';
+				fill.style.width = `${Math.max(2, Math.min(100, (prob / maxProb) * 100)).toFixed(1)}%`;
+				track.append(fill);
+				const valEl = document.createElement('span');
+				valEl.className = 'llm-live-attn-val';
+				const pct = prob * 100;
+				valEl.textContent = pct >= 1 ? `${pct.toFixed(1)}%` : (pct >= 0.05 ? `${pct.toFixed(2)}%` : '<0.1%');
+				const logitTxt = Number.isFinite(entry?.logit) ? ` · logit ${entry.logit.toFixed(2)}` : '';
+				row.title = `#${idx + 1} "${tokDisp}" · ${pct.toFixed(2)}%${logitTxt}`;
+				row.append(rankEl, tokEl, track, valEl);
+				list.append(row);
+			});
+		};
+
+		sub.append(title);
+		if (rawTopTokens.length > 10) {
+			const toggleBtn = document.createElement('button');
+			toggleBtn.type = 'button';
+			toggleBtn.className = 'llm-live-topk-toggle';
+			const syncLabel = () => {
+				toggleBtn.textContent = inspectorTopKLimit === 20 ? 'Show Top 10' : `Show Top ${Math.min(20, rawTopTokens.length)}`;
+			};
+			syncLabel();
+			toggleBtn.addEventListener('click', () => {
+				inspectorTopKLimit = inspectorTopKLimit === 20 ? 10 : 20;
+				syncLabel();
+				drawRows();
+			});
+			sub.append(toggleBtn);
+		}
+		drawRows();
+		block.append(sub, list);
+		inspectorLiveContent.append(block);
+	}
+}
+
+async function loadInspectorLiveTensor(mesh) {
+	if (!inspectorLiveWrap || !inspectorLiveContent) return;
+	if (!liveBridge.connected || !mesh?.userData?.nodeId) {
+		inspectorLiveWrap.hidden = true;
+		return;
+	}
+	const reqId = ++liveTensorRequestSeq;
+	const nodeId = mesh.userData.nodeId;
+	const tokenPos = Number.isFinite(liveBridge.selectedTokenPos) ? liveBridge.selectedTokenPos : 0;
+
+	inspectorLiveWrap.hidden = false;
+	if (inspectorLiveMeta) inspectorLiveMeta.textContent = `tok #${tokenPos}`;
+	inspectorLiveContent.replaceChildren();
+	const loadingNote = document.createElement('p');
+	loadingNote.className = 'llm-live-note';
+	loadingNote.textContent = 'Fetching live tensor stats…';
+	inspectorLiveContent.append(loadingNote);
+
+	try {
+		const data = await fetchBridgeTensor(liveBridge.url, nodeId, tokenPos);
+		if (reqId !== liveTensorRequestSeq || !liveBridge.connected) return;
+		renderInspectorLiveTensor(data);
+	} catch (err) {
+		if (reqId !== liveTensorRequestSeq || !liveBridge.connected) return;
+		inspectorLiveContent.replaceChildren();
+		const note = document.createElement('p');
+		note.className = 'llm-live-note is-error';
+		note.textContent = err?.message || 'Live tensor unavailable (run inference first).';
+		inspectorLiveContent.append(note);
+	}
+}
+
 function openInspectorForMesh(mesh) {
 	if (!mesh || !inspector) return;
 	clearInspectedHighlight();
 	inspectedMesh = mesh;
 	highlightInspectedConnections(mesh);
+	if (tokenJourneyEl && mesh.userData.nodeId) {
+		highlightJourneyNode(tokenJourneyEl, mesh.userData.nodeId);
+	}
 
 	const exp = mesh.userData.explanation;
 	if (!exp) return;
@@ -2763,6 +3426,12 @@ function openInspectorForMesh(mesh) {
 	}
 
 	inspectorIntuition.textContent = exp.intuition || exp.shortSummary || '';
+
+	if (liveBridge.connected) {
+		loadInspectorLiveTensor(mesh);
+	} else if (inspectorLiveWrap) {
+		inspectorLiveWrap.hidden = true;
+	}
 
 	inspectorShapes.replaceChildren();
 	inspectorShapesWrap.hidden = !(exp.shapeRows && exp.shapeRows.length);
@@ -2808,17 +3477,54 @@ function openInspectorForMesh(mesh) {
 	hideTooltip();
 }
 
-function jumpToNodeId(nodeId) {
+function findMeshForNodeId(nodeId) {
+	if (!nodeId) return null;
 	const item = flowNodeItems.get(nodeId);
-	if (item && item.mesh) {
-		openInspectorForMesh(item.mesh);
+	if (item && item.mesh) return item.mesh;
+	const mainMesh = blockMeshes.find((m) => m.userData.nodeId === nodeId && !m.userData.isWeight);
+	if (mainMesh) return mainMesh;
+	return blockMeshes.find((m) => m.userData.nodeId === nodeId) || null;
+}
+
+function focusCameraOnMesh(mesh) {
+	if (!mesh) return;
+	const targetPos = new THREE.Vector3();
+	mesh.getWorldPosition(targetPos);
+	const offset = camera.position.clone().sub(controls.target);
+	const currentDist = offset.length();
+	if (currentDist > 0.001) {
+		const maxFocusDist = Math.max(initialDistance * 0.52, 46);
+		if (currentDist > maxFocusDist) {
+			offset.setLength(maxFocusDist);
+		}
+	}
+	cameraFocusAnim = {
+		startTarget: controls.target.clone(),
+		endTarget: targetPos,
+		startPos: camera.position.clone(),
+		endPos: targetPos.clone().add(offset),
+		startTime: performance.now(),
+		duration: 360,
+	};
+	hasInteracted = true;
+}
+
+function jumpToNodeId(nodeId) {
+	const mesh = findMeshForNodeId(nodeId);
+	if (mesh) {
+		focusCameraOnMesh(mesh);
+		openInspectorForMesh(mesh);
 	}
 }
 
 function closeInspector() {
 	clearInspectedHighlight();
 	inspectedMesh = null;
+	if (inspectorLiveWrap) inspectorLiveWrap.hidden = true;
 	if (inspector) inspector.hidden = true;
+	if (!flowRunning && !flowPaused && tokenJourneyEl) {
+		clearJourneyHighlight(tokenJourneyEl);
+	}
 }
 
 if (inspectorClose) {
@@ -2852,8 +3558,6 @@ renderer.domElement.addEventListener('pointermove', (event) => {
 	}
 });
 
-renderer.domElement.addEventListener('wheel', hideModelCard, { passive: true });
-
 renderer.domElement.addEventListener('pointerleave', (event) => {
 	if (event.pointerType === 'mouse') hideTooltip();
 });
@@ -2877,10 +3581,10 @@ renderer.domElement.addEventListener('pointerup', (event) => {
 });
 
 controls.addEventListener('start', () => {
+	cameraFocusAnim = null;
 	isDragging = true;
 	hasInteracted = true;
 	hideTooltip();
-	hideModelCard();
 });
 
 controls.addEventListener('end', () => {
@@ -2941,7 +3645,7 @@ function renderTraceDetailModal() {
 		const head = document.createElement('div');
 		head.className = 'llm-trace-card-head';
 		const pill = document.createElement('span');
-		pill.className = 'llm-trace-pill';
+		pill.className = `llm-trace-pill${entry.status === 'warning' ? ' is-warning' : ''}`;
 		pill.textContent = entry.step;
 		const title = document.createElement('span');
 		title.className = 'llm-trace-card-title';
@@ -2971,14 +3675,26 @@ function renderTraceDetailModal() {
 	}
 }
 
+function hasAutoMapWarning() {
+	return Boolean(currentAutoMapWarning && currentAutoMapWarning.has_auto_map !== false);
+}
+
 function updateVerificationBadge(report) {
 	if (!verifyBadge || !verifyText || !report) return;
 	const passed = report.checks.filter((c) => c.ok).length;
 	const total = report.checks.length;
+	const autoMap = hasAutoMapWarning();
 	verifyBadge.classList.toggle('is-error', !report.ok);
-	verifyText.textContent = report.ok
-		? `Verified · ${passed}/${total} checks passed`
-		: `Audit: ${report.errors.length} issue(s) (${passed}/${total} passed)`;
+	verifyBadge.classList.toggle('has-warning', report.ok && autoMap);
+	if (!report.ok) {
+		verifyText.textContent = `Audit: ${report.errors.length} issue(s) (${passed}/${total} passed)`;
+	} else if (autoMap) {
+		verifyText.textContent = `${passed}/${total} passed · custom auto_map`;
+	} else if (liveBridge.connected) {
+		verifyText.textContent = `Verified · ${passed}/${total} checks passed · live ${liveBridge.modeTag}`;
+	} else {
+		verifyText.textContent = `Verified · ${passed}/${total} checks passed`;
+	}
 }
 
 function openVerifyModal() {
@@ -2986,9 +3702,42 @@ function openVerifyModal() {
 	const rep = currentVerification;
 	const passed = rep.checks.filter((c) => c.ok).length;
 	verifySummary.classList.toggle('is-error', !rep.ok);
-	verifySummary.textContent = rep.ok
-		? `All ${passed}/${rep.checks.length} architecture & data-flow verification checks passed (${rep.nodes} ops, ${rep.edges} edges, ${rep.external_inputs} external input(s)).`
-		: `${rep.errors.length} verification error(s) found across ${rep.checks.length} checks.`;
+	verifySummary.replaceChildren();
+
+	const summaryLine = document.createElement('div');
+	if (rep.ok) {
+		const liveNote = liveBridge.connected
+			? ` Live bridge: ${liveBridge.modeTag === 'ggml_cgraph' ? 'llama.cpp ggml_cgraph' : 'mock replay'} (${liveBridge.url}).`
+			: '';
+		summaryLine.textContent = `All ${passed}/${rep.checks.length} architecture & data-flow verification checks passed (${rep.nodes} ops, ${rep.edges} edges, ${rep.external_inputs} external input(s)).${liveNote}`;
+	} else {
+		summaryLine.textContent = `${rep.errors.length} verification error(s) found across ${rep.checks.length} checks.`;
+	}
+	verifySummary.append(summaryLine);
+
+	if (hasAutoMapWarning()) {
+		const warn = currentAutoMapWarning;
+		const banner = document.createElement('div');
+		banner.className = 'llm-automap-banner';
+		const head = document.createElement('div');
+		head.className = 'llm-automap-banner-head';
+		head.textContent = '⚠ Custom auto_map (trust_remote_code) model code';
+		const body = document.createElement('div');
+		body.textContent = warn.message || 'This Hugging Face repo defines custom modeling_*.py code via auto_map. Forward-pass ops beyond config.json / checkpoint keys may be simplified.';
+		banner.append(head, body);
+		const metaBits = [];
+		if (warn.model_type) metaBits.push(`model_type: ${warn.model_type}`);
+		if (typeof warn.checkpoint_verified === 'boolean') {
+			metaBits.push(`checkpoint keys: ${warn.checkpoint_verified ? 'verified' : 'not found'}`);
+		}
+		if (metaBits.length) {
+			const meta = document.createElement('span');
+			meta.className = 'llm-automap-banner-meta';
+			meta.textContent = metaBits.join(' · ');
+			banner.append(meta);
+		}
+		verifySummary.append(banner);
+	}
 
 	verifyChecksEl.replaceChildren();
 	for (const check of rep.checks) {
@@ -3078,14 +3827,16 @@ function refreshCacheUI() {
 		metaSpan.textContent = `${entry.nodes} ops`;
 		loadBtn.append(nameSpan, metaSpan);
 		loadBtn.addEventListener('click', () => {
+			if (liveBridge.connected) disconnectLiveBridge(true);
 			setSelectedPreset(null);
 			if (hfUrlInput) hfUrlInput.value = entry.repoId;
 			currentTrace = entry.trace || [];
 			currentVerification = entry.verification || null;
+			currentAutoMapWarning = entry.autoMapWarning || entry.skeleton?.model?.auto_map_warning || null;
 			currentSkeletonText = JSON.stringify(entry.skeleton, null, 2);
 			renderTraceBox([
 				{ step: 'Cache', status: 'done', title: `Loaded ${entry.repoId} from browser cache`, detail: `${entry.nodes} ops · ${entry.edges} edges (cached locally)` },
-				...currentTrace.map((t) => ({ ...t, status: 'done' })),
+				...currentTrace.map((t) => ({ ...t, status: t.status || 'done' })),
 			]);
 			renderSkeleton(entry.skeleton);
 		});
@@ -3121,11 +3872,13 @@ async function fetchSkeletonData(url) {
 }
 
 async function loadSampleSkeleton(url, label, activeBtn = null) {
+	if (liveBridge.connected) disconnectLiveBridge(true);
 	setPanelStatus(`Loading ${label} skeleton…`);
 	const { text, data } = await fetchSkeletonData(url);
 	setSelectedPreset(activeBtn);
 	currentSkeletonText = text;
 	currentVerification = null;
+	currentAutoMapWarning = null;
 	currentTrace = [
 		{
 			step: 'Sample',
@@ -3157,9 +3910,11 @@ async function loadCustomSkeletonSource(source) {
 		skeleton = loaded.data;
 		raw = loaded.text;
 	}
+	if (liveBridge.connected) disconnectLiveBridge(true);
 	setSelectedPreset(null);
 	currentSkeletonText = raw;
 	currentVerification = null;
+	currentAutoMapWarning = skeleton?.model?.auto_map_warning || null;
 	currentTrace = [
 		{
 			step: 'Custom',
@@ -3194,8 +3949,10 @@ async function runHfGeneration(rawUrl) {
 	setPanelStatus('Fetching Hugging Face metadata & running Python generator…');
 	try {
 		const result = await generateFromHuggingFace(trimmed, pushStep);
-		currentTrace = result.trace.map((t) => ({ ...t, status: 'done' }));
+		if (liveBridge.connected) disconnectLiveBridge(true);
+		currentTrace = (result.trace || []).map((t) => ({ ...t, status: t.status || 'done' }));
 		currentVerification = result.verification;
+		currentAutoMapWarning = result.autoMapWarning || result.auto_map_warning || result.skeleton?.model?.auto_map_warning || null;
 		currentSkeletonText = result.text;
 		renderTraceBox(currentTrace);
 		saveCachedSkeleton(result);
@@ -3216,7 +3973,346 @@ async function runHfGeneration(rawUrl) {
 	}
 }
 
+/* --- Sidebar Tabs, Token Journey & Live llama.cpp Bridge --------- */
+
+function switchSidebarTab(tab) {
+	const isJourney = tab === 'journey';
+	activeSidebarTab = isJourney ? 'journey' : 'controls';
+	tabControlsBtn?.classList.toggle('is-active', !isJourney);
+	tabJourneyBtn?.classList.toggle('is-active', isJourney);
+	tabControlsBtn?.setAttribute('aria-selected', String(!isJourney));
+	tabJourneyBtn?.setAttribute('aria-selected', String(isJourney));
+	if (tabPanelControls) {
+		tabPanelControls.hidden = isJourney;
+		tabPanelControls.classList.toggle('is-active', !isJourney);
+	}
+	if (tabPanelJourney) {
+		tabPanelJourney.hidden = !isJourney;
+		tabPanelJourney.classList.toggle('is-active', isJourney);
+	}
+	if (isJourney && panel?.classList.contains('is-collapsed')) {
+		setPanelCollapsed(false);
+	}
+	if (isJourney && inspectedMesh?.userData?.nodeId && tokenJourneyEl) {
+		highlightJourneyNode(tokenJourneyEl, inspectedMesh.userData.nodeId);
+	}
+}
+
+function handleSelectJourneyToken(pos) {
+	if (!Number.isFinite(pos)) return;
+	liveBridge.selectedTokenPos = pos;
+	if (liveBridge.connected && inspectedMesh && !inspector?.hidden) {
+		loadInspectorLiveTensor(inspectedMesh);
+	}
+}
+
+function handleSelectJourneyNode(nodeId) {
+	const mesh = findMeshForNodeId(nodeId);
+	if (!mesh) return;
+	focusCameraOnMesh(mesh);
+	openInspectorForMesh(mesh);
+}
+
+function renderCurrentTokenJourney(skeleton) {
+	if (!tokenJourneyEl || !skeleton) return;
+	const meta = renderTokenJourney(tokenJourneyEl, skeleton, {
+		tokens: liveBridge.connected && liveBridge.tokens ? liveBridge.tokens : undefined,
+		selectedTokenPos: liveBridge.connected && Number.isFinite(liveBridge.selectedTokenPos)
+			? liveBridge.selectedTokenPos
+			: undefined,
+		liveNodeStats: liveBridge.connected ? liveBridge.liveNodeStats : undefined,
+		logitLensByLayer: liveBridge.connected ? liveBridge.logitLensByLayer : undefined,
+		onSelectToken: handleSelectJourneyToken,
+		onSelectNode: handleSelectJourneyNode,
+	});
+	if (journeyCountEl) {
+		const count = Number.isFinite(meta?.stepCount)
+			? meta.stepCount
+			: (tokenJourneyEl.querySelectorAll('.llm-tj-step').length || (skeleton.graph && skeleton.graph.nodes ? skeleton.graph.nodes.length : 0));
+		journeyCountEl.textContent = String(count);
+	}
+}
+
+function setLlamaOutput(message, isError = false) {
+	if (!llamaOutputEl) return;
+	llamaOutputEl.textContent = message;
+	llamaOutputEl.classList.toggle('is-error', isError);
+}
+
+function updateLlamaStatusText() {
+	if (!llamaStatusTextEl || !liveBridge.connected) return;
+	const modelName = liveBridge.health?.model_name || currentSkeleton?.model?.name || 'model';
+	let text = `Connected · ${modelName} (${liveBridge.modeTag})`;
+	if (liveBridge.lastGenerated) {
+		const { token, prob } = liveBridge.lastGenerated;
+		const pct = Number.isFinite(prob) ? ` (${Math.round(prob * 100)}%)` : '';
+		text += ` · Next: "${token}"${pct}`;
+	}
+	llamaStatusTextEl.textContent = text;
+}
+
+function disconnectLiveBridge(silent = false) {
+	if (liveBridge.abortController) {
+		try {
+			liveBridge.abortController.abort();
+		} catch {
+			// ignore abort errors
+		}
+		liveBridge.abortController = null;
+	}
+	liveBridge.connected = false;
+	liveBridge.url = '';
+	liveBridge.health = null;
+	liveBridge.modeTag = '';
+	liveBridge.tokens = null;
+	liveBridge.selectedTokenPos = null;
+	liveBridge.liveNodeStats = new Map();
+	liveBridge.logitLensByLayer = new Map();
+	liveBridge.finalTopProbs = [];
+	liveBridge.running = false;
+	liveBridge.lastGenerated = null;
+
+	if (llamaStatusEl) llamaStatusEl.hidden = true;
+	if (llamaInferBox) llamaInferBox.hidden = true;
+	if (inspectorLiveWrap) inspectorLiveWrap.hidden = true;
+	if (llamaConnectBtn) {
+		llamaConnectBtn.disabled = false;
+		llamaConnectBtn.textContent = 'Connect';
+		llamaConnectBtn.classList.remove('llm-panel-button--disconnect');
+	}
+	if (llamaRunBtn) {
+		llamaRunBtn.disabled = false;
+		llamaRunBtn.textContent = 'Run live';
+	}
+	if (!silent) {
+		if (currentSkeleton) renderCurrentTokenJourney(currentSkeleton);
+		if (currentVerification) updateVerificationBadge(currentVerification);
+		setPanelStatus('Disconnected from live llama.cpp bridge.');
+	}
+}
+
+async function connectLiveBridge() {
+	if (liveBridge.connected) {
+		disconnectLiveBridge(false);
+		return;
+	}
+	const rawUrl = llamaUrlInput?.value || 'http://127.0.0.1:8081';
+	let baseUrl;
+	try {
+		baseUrl = normalizeBridgeUrl(rawUrl);
+	} catch (err) {
+		setPanelStatus(err?.message || 'Invalid bridge URL.', true);
+		return;
+	}
+	if (llamaUrlInput) llamaUrlInput.value = baseUrl;
+
+	if (llamaConnectBtn) {
+		llamaConnectBtn.disabled = true;
+		llamaConnectBtn.textContent = 'Connecting…';
+	}
+	setPanelStatus(`Connecting to llama-viz-bridge at ${baseUrl}…`);
+	try {
+		const health = await checkBridgeHealth(baseUrl);
+		const graph = validateSkeletonShape(await fetchBridgeGraph(baseUrl));
+
+		liveBridge.connected = true;
+		liveBridge.url = baseUrl;
+		liveBridge.health = health;
+		liveBridge.modeTag = (health?.mode === 'llama.cpp' || health?.source === 'ggml_cgraph') ? 'ggml_cgraph' : 'mock';
+		liveBridge.tokens = null;
+		liveBridge.selectedTokenPos = null;
+		liveBridge.liveNodeStats = new Map();
+		liveBridge.logitLensByLayer = new Map();
+		liveBridge.lastGenerated = null;
+
+		if (llamaStatusEl) llamaStatusEl.hidden = false;
+		if (llamaInferBox) llamaInferBox.hidden = false;
+		updateLlamaStatusText();
+		setLlamaOutput('Ready — click Run live to stream activations & Logit Lens');
+
+		if (llamaConnectBtn) {
+			llamaConnectBtn.disabled = false;
+			llamaConnectBtn.textContent = 'Disconnect';
+			llamaConnectBtn.classList.add('llm-panel-button--disconnect');
+		}
+
+		setSelectedPreset(null);
+		currentAutoMapWarning = null;
+		currentVerification = null;
+		currentSkeletonText = JSON.stringify(graph, null, 2);
+		currentTrace = [
+			{
+				step: 'Bridge',
+				status: 'done',
+				title: `Connected to live ${liveBridge.modeTag} bridge`,
+				detail: `Fetched live architecture graph from ${baseUrl}/graph (${graph.graph.nodes.length} ops, ${graph.graph.edges.length} edges).`,
+				fields: {
+					url: baseUrl,
+					mode: health?.mode || liveBridge.modeTag,
+					source: health?.source || liveBridge.modeTag,
+					model: health?.model_name || graph.model?.name || '—',
+					layers: health?.n_layers ?? graph.model?.config?.num_hidden_layers ?? '—',
+				},
+			},
+		];
+		renderTraceBox(currentTrace);
+		renderSkeleton(graph);
+		setPanelStatus(`Connected to ${health?.model_name || graph.model?.name || 'bridge'} (${liveBridge.modeTag}).`);
+	} catch (err) {
+		console.error(err);
+		disconnectLiveBridge(true);
+		setPanelStatus(err?.message || `Could not connect to bridge at ${baseUrl}.`, true);
+	}
+}
+
+async function runLiveInference() {
+	if (!liveBridge.connected) return;
+	if (liveBridge.running && liveBridge.abortController) {
+		liveBridge.abortController.abort();
+		return;
+	}
+	const prompt = String(llamaPromptInput?.value || '').trim();
+	if (!prompt) {
+		setLlamaOutput('Enter a prompt first.', true);
+		return;
+	}
+
+	liveBridge.liveNodeStats = new Map();
+	liveBridge.logitLensByLayer = new Map();
+	liveBridge.finalTopProbs = [];
+	liveBridge.lastGenerated = null;
+	updateLlamaStatusText();
+
+	const controller = new AbortController();
+	liveBridge.abortController = controller;
+	liveBridge.running = true;
+	if (llamaRunBtn) llamaRunBtn.textContent = 'Stop';
+	setLlamaOutput('Streaming live forward pass…');
+	setPanelStatus(`Running live inference on "${prompt}"…`);
+
+	const syncJourney = () => {
+		if (!tokenJourneyEl) return;
+		updateJourneyLiveData(tokenJourneyEl, {
+			tokens: liveBridge.tokens,
+			selectedTokenPos: liveBridge.selectedTokenPos,
+			liveNodeStats: liveBridge.liveNodeStats,
+			logitLensByLayer: liveBridge.logitLensByLayer,
+		});
+	};
+
+	try {
+		const res = await streamBridgeInference(
+			liveBridge.url,
+			{ prompt, maxTokens: 1, logitLens: true, signal: controller.signal },
+			{
+				signal: controller.signal,
+				onTokens(payload) {
+					const toks = Array.isArray(payload) ? payload : (Array.isArray(payload?.tokens) ? payload.tokens : []);
+					liveBridge.tokens = toks;
+					if (toks.length) {
+						const last = toks[toks.length - 1];
+						liveBridge.selectedTokenPos = Number.isFinite(last?.pos) ? last.pos : (toks.length - 1);
+					} else {
+						liveBridge.selectedTokenPos = 0;
+					}
+					setLlamaOutput(`Tokenized into ${toks.length} token(s)…`);
+					syncJourney();
+				},
+				onLayer(payload) {
+					if (!payload || typeof payload !== 'object') return;
+					if (payload.node_stats && typeof payload.node_stats === 'object') {
+						for (const [nodeId, stats] of Object.entries(payload.node_stats)) {
+							liveBridge.liveNodeStats.set(nodeId, stats);
+						}
+					}
+					if (Number.isFinite(payload.layer)) {
+						if (Array.isArray(payload.logit_lens) && payload.logit_lens.length) {
+							liveBridge.logitLensByLayer.set(payload.layer, payload.logit_lens);
+							const top = payload.logit_lens[0];
+							if (top) {
+								const pct = Number.isFinite(top.prob) ? ` (${Math.round(top.prob * 100)}%)` : '';
+								setLlamaOutput(`Layer ${payload.layer + 1} · Logit Lens: "${top.token}"${pct}`);
+							}
+						} else {
+							setLlamaOutput(`Streaming layer ${payload.layer + 1}…`);
+						}
+						highlightLayerMapTile(payload.layer);
+					}
+					syncJourney();
+				},
+				onGenerated(payload) {
+					const topProbs = Array.isArray(payload?.top_probs) ? payload.top_probs : [];
+					if (topProbs.length) {
+						liveBridge.finalTopProbs = topProbs;
+						liveBridge.logitLensByLayer.set('final', topProbs);
+					}
+					const tokText = payload?.token?.text ?? topProbs?.[0]?.token ?? '';
+					const topProb = topProbs?.[0]?.prob;
+					if (tokText !== '') {
+						liveBridge.lastGenerated = { token: String(tokText), prob: topProb };
+						updateLlamaStatusText();
+						const pct = Number.isFinite(topProb) ? ` (${Math.round(topProb * 100)}%)` : '';
+						setLlamaOutput(`Predicted next token: "${tokText}"${pct}`);
+					}
+				},
+				onDone(payload) {
+					liveBridge.running = false;
+					liveBridge.abortController = null;
+					if (llamaRunBtn) llamaRunBtn.textContent = 'Run live';
+					if (!liveBridge.lastGenerated && payload?.generated_text) {
+						setLlamaOutput(`Generated: "${payload.generated_text}"`);
+					}
+					syncJourney();
+					if (inspectedMesh && !inspector?.hidden) {
+						loadInspectorLiveTensor(inspectedMesh);
+					}
+					setPanelStatus(`Live pass complete (${liveBridge.liveNodeStats.size} node stats captured).`);
+				},
+				onError(err) {
+					if (err && err.name === 'AbortError') return;
+					setLlamaOutput(err?.message || 'Live stream error.', true);
+					setPanelStatus(err?.message || 'Live inference stream error.', true);
+				},
+			}
+		);
+		if (res && res.aborted) {
+			setLlamaOutput('Live inference stopped.');
+		}
+	} catch (err) {
+		if (!(err && err.name === 'AbortError')) {
+			console.error(err);
+			setLlamaOutput(err?.message || 'Live inference failed.', true);
+			setPanelStatus(err?.message || 'Live inference failed.', true);
+		} else {
+			setLlamaOutput('Live inference stopped.');
+		}
+	} finally {
+		liveBridge.running = false;
+		liveBridge.abortController = null;
+		if (llamaRunBtn) llamaRunBtn.textContent = 'Run live';
+	}
+}
+
 /* --- Event Wiring ------------------------------------------------ */
+
+tabControlsBtn?.addEventListener('click', () => switchSidebarTab('controls'));
+tabJourneyBtn?.addEventListener('click', () => switchSidebarTab('journey'));
+llamaOpenJourneyBtn?.addEventListener('click', () => switchSidebarTab('journey'));
+
+llamaConnectBtn?.addEventListener('click', connectLiveBridge);
+llamaUrlInput?.addEventListener('keydown', (e) => {
+	if (e.key === 'Enter') {
+		e.preventDefault();
+		if (!liveBridge.connected) connectLiveBridge();
+	}
+});
+llamaRunBtn?.addEventListener('click', runLiveInference);
+llamaPromptInput?.addEventListener('keydown', (e) => {
+	if (e.key === 'Enter') {
+		e.preventDefault();
+		runLiveInference();
+	}
+});
 
 function setPanelCollapsed(collapsed) {
 	if (!panel || !panelToggle) return;
@@ -3251,6 +4347,34 @@ scaleToggleButton?.addEventListener('click', () => {
 layerMapToggleButton?.addEventListener('click', () => {
 	layerMapHidden = !layerMapHidden;
 	syncLayerMapVisibility();
+});
+
+modelCardPinBtn?.addEventListener('click', (e) => {
+	e.stopPropagation();
+	modelCardPinned = !modelCardPinned;
+	mountHeaderOverlays();
+	if (!hasInteracted) configureCamera();
+});
+
+modelCardHideBtn?.addEventListener('click', (e) => {
+	e.stopPropagation();
+	modelCardHidden = true;
+	mountHeaderOverlays();
+	if (!hasInteracted) configureCamera();
+});
+
+modelCardToggleButton?.addEventListener('click', () => {
+	modelCardHidden = false;
+	mountHeaderOverlays();
+	if (!hasInteracted) configureCamera();
+});
+
+modelCtxToggle?.addEventListener('click', (e) => {
+	e.stopPropagation();
+	if (!modelCtxDetail) return;
+	const nextOpen = modelCtxDetail.hidden;
+	modelCtxDetail.hidden = !nextOpen;
+	modelCtxToggle.setAttribute('aria-expanded', String(nextOpen));
 });
 
 modVisionBtn?.addEventListener('click', () => {
@@ -3396,6 +4520,13 @@ window.addEventListener('keydown', (e) => {
 /* --- Animation Loop ---------------------------------------------- */
 
 function animate() {
+	if (cameraFocusAnim) {
+		const rawT = (performance.now() - cameraFocusAnim.startTime) / cameraFocusAnim.duration;
+		const t = rawT >= 1 ? 1 : 1 - Math.pow(1 - Math.max(0, rawT), 3);
+		controls.target.lerpVectors(cameraFocusAnim.startTarget, cameraFocusAnim.endTarget, t);
+		camera.position.lerpVectors(cameraFocusAnim.startPos, cameraFocusAnim.endPos, t);
+		if (rawT >= 1) cameraFocusAnim = null;
+	}
 	controls.update();
 	updateFlowPulses(performance.now());
 	const distance = camera.position.distanceTo(controls.target);
@@ -3404,11 +4535,11 @@ function animate() {
 		currentLabelScale = labelScale;
 		stage.style.setProperty('--label-scale', labelScale.toFixed(3));
 	}
-	if (!layerMapPinned && layerMapWorldObj && !layerMapHidden && layerMapContainer) {
+	if (layerMapWorldObj && worldHeaderInner) {
 		const mapScale = THREE.MathUtils.clamp(initialDistance / distance, 0.25, 2.4);
 		if (Math.abs(mapScale - currentLayerMapScale) > 0.005) {
 			currentLayerMapScale = mapScale;
-			layerMapContainer.style.setProperty('--layer-map-scale', mapScale.toFixed(3));
+			worldHeaderInner.style.setProperty('--layer-map-scale', mapScale.toFixed(3));
 		}
 	}
 	renderer.render(scene, camera);

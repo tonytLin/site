@@ -95,11 +95,19 @@
 	z-index: 9999 !important;
 }
 
+.llm-world-header-inner{
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	transform: scale(var(--layer-map-scale, 1));
+	transform-origin: center bottom;
+	pointer-events: none;
+}
+
 .llm-layer-map.is-world-anchored{
 	width: max-content;
 	max-width: min(860px, 84vw);
-	transform: scale(var(--layer-map-scale, 1));
-	transform-origin: center bottom;
 	pointer-events: none;
 }
 

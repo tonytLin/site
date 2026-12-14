@@ -208,6 +208,8 @@ class SkeletonBuilder:
 
 def _detect_activation(raw_act: Any) -> tuple[str, str]:
     raw = str(raw_act or "silu").lower()
+    if any(k in raw for k in ("relu2", "relu_squared", "squared_relu", "relu^2")):
+        return "relu2", "ReLU²"
     if "gelu" in raw:
         return "gelu", "GELU"
     if "silu" in raw or "swish" in raw:
@@ -215,6 +217,173 @@ def _detect_activation(raw_act: Any) -> tuple[str, str]:
     if "relu" in raw:
         return "relu", "ReLU"
     return "silu", raw.upper()
+
+
+def _detect_auto_map_warning(
+    raw_config: dict[str, Any],
+    model_type: str,
+    hf_weight_keys: list[str] | None = None,
+    hf_weight_shapes: dict[str, list[int]] | None = None,
+) -> dict[str, Any] | None:
+    auto_map = raw_config.get("auto_map")
+    if not auto_map:
+        return None
+    checkpoint_verified = bool(hf_weight_keys) or bool(hf_weight_shapes)
+    if checkpoint_verified:
+        message = (
+            f"Custom `auto_map` (`trust_remote_code`) detected for `{model_type}`. "
+            "Architecture was inferred from `config.json` and `model.safetensors.index.json` weight keys, "
+            "but custom `modeling_*.py` forward ops (e.g. specialized gating, routing, or custom kernels) "
+            "may be simplified beyond what metadata and checkpoint keys reveal."
+        )
+    else:
+        message = (
+            f"Custom `auto_map` (`trust_remote_code`) detected for `{model_type}`. "
+            "Because custom `modeling_*.py` code is not executed, custom forward ops may be simplified "
+            "beyond what `config.json` alone reveals."
+        )
+    return {
+        "has_auto_map": True,
+        "model_type": model_type,
+        "checkpoint_verified": checkpoint_verified,
+        "message": message,
+    }
+
+
+def _inspect_checkpoint_weights(
+    hf_weight_keys: list[str] | None,
+    hf_weight_shapes: dict[str, list[int]] | None,
+    num_layers: int,
+    qk_rope_head_dim: int = 0,
+) -> dict[str, Any]:
+    """Inspect checkpoint tensor names/shapes BEFORE building the graph."""
+    all_keys: list[str] = []
+    if hf_weight_keys:
+        all_keys.extend(str(k) for k in hf_weight_keys)
+    if hf_weight_shapes:
+        seen = set(all_keys)
+        for k in hf_weight_shapes.keys():
+            ks = str(k)
+            if ks not in seen:
+                all_keys.append(ks)
+                seen.add(ks)
+
+    info: dict[str, Any] = {
+        "key_count": len(all_keys),
+        "has_qk_norm": False,
+        "num_experts": 0,
+        "first_k_dense": 0,
+        "shared_experts": 0,
+        "q_lora_rank": 0,
+        "kv_lora_rank": 0,
+        "dense_intermediate_size": 0,
+        "moe_intermediate_size": 0,
+        "matched_examples": {},
+    }
+    if not all_keys:
+        return info
+
+    qk_norm_re = re.compile(r"(?:^|\.)(?:q_norm|k_norm|q_layernorm|k_layernorm)(?:\.|$)")
+    expert_idx_re = re.compile(r"(?:^|\.)(?:layers|blocks|h)\.(\d+)\.(?:.*\.)?experts\.(\d+)(?:\.|$)")
+    expert_any_re = re.compile(r"(?:^|\.)(?:layers|blocks|h)\.(\d+)\.(?:.*\.)?experts(?:\.|$)")
+    dense_mlp_re = re.compile(r"(?:^|\.)(?:layers|blocks|h)\.(\d+)\.(?:.*\.)?(?:mlp|feed_forward)\.(?:gate_proj|up_proj|fc1|w1|c_fc)(?:\.|$)")
+    shared_idx_re = re.compile(r"(?:^|\.)shared_experts\.(\d+)(?:\.|$)")
+    shared_any_re = re.compile(r"(?:^|\.)shared_experts?(?:\.|_|$)")
+
+    max_expert_idx = -1
+    expert_layers: set[int] = set()
+    dense_mlp_layers: set[int] = set()
+    max_shared_idx = -1
+    has_shared_expert = False
+
+    for k in all_keys:
+        if not info["has_qk_norm"] and qk_norm_re.search(k):
+            info["has_qk_norm"] = True
+            info["matched_examples"]["qk_norm"] = k
+
+        m_exp = expert_idx_re.search(k)
+        if m_exp:
+            layer_i = int(m_exp.group(1))
+            exp_i = int(m_exp.group(2))
+            expert_layers.add(layer_i)
+            if exp_i > max_expert_idx:
+                max_expert_idx = exp_i
+                info["matched_examples"]["experts"] = k
+        else:
+            m_any = expert_any_re.search(k)
+            if m_any:
+                expert_layers.add(int(m_any.group(1)))
+                info["matched_examples"].setdefault("experts", k)
+
+        if not shared_any_re.search(k) and ".experts." not in k:
+            m_dense = dense_mlp_re.search(k)
+            if m_dense:
+                dense_mlp_layers.add(int(m_dense.group(1)))
+
+        m_sh_idx = shared_idx_re.search(k)
+        if m_sh_idx:
+            has_shared_expert = True
+            max_shared_idx = max(max_shared_idx, int(m_sh_idx.group(1)))
+            info["matched_examples"].setdefault("shared_experts", k)
+        elif shared_any_re.search(k):
+            has_shared_expert = True
+            info["matched_examples"].setdefault("shared_experts", k)
+
+    if max_expert_idx >= 0:
+        info["num_experts"] = max_expert_idx + 1
+
+    if expert_layers:
+        min_exp_layer = min(expert_layers)
+        if 0 < min_exp_layer < num_layers:
+            info["first_k_dense"] = min_exp_layer
+            info["matched_examples"]["first_k_dense"] = (
+                f"dense L0..L{min_exp_layer - 1}" + (f" (verified dense keys on {sorted(l for l in dense_mlp_layers if l < min_exp_layer)[:4]})" if any(l < min_exp_layer for l in dense_mlp_layers) else "")
+                + f", first MoE at L{min_exp_layer}"
+            )
+
+    if has_shared_expert:
+        info["shared_experts"] = max(1, max_shared_idx + 1)
+
+    if hf_weight_shapes:
+        qa_re = re.compile(r"(?:^|\.)(?:wq_a|q_a_proj)(?:\.|$)")
+        qa_norm_re = re.compile(r"(?:^|\.)(?:q_a_layernorm|q_a_norm)(?:\.|$)")
+        kva_re = re.compile(r"(?:^|\.)(?:wkv_a|kv_a_proj_with_mqa|kv_a_proj)(?:\.|$)")
+        kva_norm_re = re.compile(r"(?:^|\.)(?:kv_a_layernorm|kv_a_norm)(?:\.|$)")
+        for k, sh in hf_weight_shapes.items():
+            if not isinstance(sh, (list, tuple)) or not sh:
+                continue
+            ks = str(k)
+            if info["q_lora_rank"] == 0:
+                if qa_norm_re.search(ks) and len(sh) == 1 and int(sh[0]) > 0:
+                    info["q_lora_rank"] = int(sh[0])
+                    info["matched_examples"]["q_lora_rank"] = f"{ks} {list(sh)}"
+                elif qa_re.search(ks) and len(sh) == 2 and int(sh[0]) > 0:
+                    info["q_lora_rank"] = int(sh[0])
+                    info["matched_examples"]["q_lora_rank"] = f"{ks} {list(sh)}"
+            if info["kv_lora_rank"] == 0:
+                if kva_norm_re.search(ks) and len(sh) == 1 and int(sh[0]) > 0:
+                    info["kv_lora_rank"] = int(sh[0])
+                    info["matched_examples"]["kv_lora_rank"] = f"{ks} {list(sh)}"
+                elif kva_re.search(ks) and len(sh) == 2 and int(sh[0]) > 0:
+                    rank = int(sh[0])
+                    if "with_mqa" in ks and qk_rope_head_dim > 0 and rank > qk_rope_head_dim:
+                        rank = rank - qk_rope_head_dim
+                    info["kv_lora_rank"] = rank
+                    info["matched_examples"]["kv_lora_rank"] = f"{ks} {list(sh)}"
+            if info["num_experts"] == 0 and expert_any_re.search(ks) and len(sh) == 3 and int(sh[0]) > 1:
+                info["num_experts"] = int(sh[0])
+                info["matched_examples"]["experts"] = f"{ks} {list(sh)}"
+            if info["dense_intermediate_size"] == 0 and not shared_any_re.search(ks) and ".experts." not in ks:
+                m_dense = dense_mlp_re.search(ks)
+                if m_dense and int(m_dense.group(1)) == 0 and len(sh) == 2 and int(sh[0]) > 0:
+                    info["dense_intermediate_size"] = int(sh[0])
+                    info["matched_examples"]["dense_intermediate_size"] = f"{ks} {list(sh)}"
+            if info["moe_intermediate_size"] == 0 and expert_idx_re.search(ks) and re.search(r"(?:up_proj|gate_proj|w1|w3)(?:\.|$)", ks):
+                if len(sh) == 2 and int(sh[0]) > 0:
+                    info["moe_intermediate_size"] = int(sh[0])
+                    info["matched_examples"]["moe_intermediate_size"] = f"{ks} {list(sh)}"
+
+    return info
 
 
 def _detect_gated_mlp(model_type: str, cfg: dict[str, Any], act_op: str) -> bool:
@@ -238,13 +407,29 @@ def _infer_layer_schedule(
     num_kv_shared: int,
     first_k_dense: int,
     is_moe: bool,
+    global_every_n: int | None = None,
 ) -> list[dict[str, Any]]:
     raw_types = cfg.get("layer_types")
     schedule: list[dict[str, Any]] = []
     for idx in range(num_layers):
         if isinstance(raw_types, list) and idx < len(raw_types):
             lt = str(raw_types[idx]).lower()
-            attn = "sliding" if "sliding" in lt else "full"
+            if "kda" in lt:
+                attn = "kda"
+            elif "deltanet" in lt or "delta_net" in lt or "gated_delta" in lt:
+                attn = "deltanet"
+            elif "delta" in lt or "linear_attention" in lt:
+                attn = "delta"
+            elif "sliding" in lt or "local" in lt:
+                attn = "sliding"
+            elif "mamba" in lt or "ssm" in lt:
+                attn = "ssm"
+            elif "sparse" in lt or "msa" in lt:
+                attn = "sparse"
+            else:
+                attn = "full"
+        elif global_every_n and global_every_n > 1:
+            attn = "full" if ((idx + 1) % global_every_n == 0) else "sliding"
         elif sliding_window and ("gemma2" in model_type or "gemma3" in model_type):
             attn = "sliding" if (idx % 2 == 0) else "full"
         elif sliding_window and ("mistral" in model_type or "qwen" in model_type):
@@ -256,13 +441,16 @@ def _infer_layer_schedule(
             "producer" if num_kv_shared > 0 else "none"
         )
         ffn_kind = "dense" if (not is_moe or idx < first_k_dense) else "moe"
-        schedule.append({
+        entry: dict[str, Any] = {
             "layer": idx,
             "attention": attn,
             "kv": kv,
             "ffn": ffn_kind,
             "engram": False,
-        })
+        }
+        if is_moe:
+            entry["dense"] = ffn_kind == "dense"
+        schedule.append(entry)
     return schedule
 
 
@@ -274,7 +462,21 @@ def _finalize_result(
     use_representative: bool,
     hf_weight_shapes: dict[str, list[int]] | None,
     hf_weight_keys: list[str] | None,
+    auto_map_warning: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if auto_map_warning:
+        trace.append({
+            "step": "Custom Code",
+            "status": "warning",
+            "title": f"Custom `auto_map` (`trust_remote_code`) detected for `{auto_map_warning['model_type']}`",
+            "detail": auto_map_warning["message"],
+            "fields": {
+                "has_auto_map": True,
+                "model_type": auto_map_warning["model_type"],
+                "checkpoint_verified": auto_map_warning["checkpoint_verified"],
+            },
+        })
+
     trace.append({
         "step": "Graph",
         "title": f"Built data-flow graph ({len(b.nodes)} ops, {len(b.edges)} edges)",
@@ -310,7 +512,12 @@ def _finalize_result(
             "checks_total": len(verification["checks"]),
         },
     })
-    return {"skeleton": skeleton, "trace": trace, "verification": verification}
+    return {
+        "skeleton": skeleton,
+        "trace": trace,
+        "verification": verification,
+        "auto_map_warning": auto_map_warning,
+    }
 
 
 def _attach_vision_encoder(
@@ -756,7 +963,8 @@ def _build_mamba_skeleton(
         "tensors": b.tensors,
         "notes": {"mode": "structure-only", "desc": f"Generated Mamba SSM skeleton from `{repo_id}`.", "layer_count": num_layers},
     }
-    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys)
+    auto_map_warning = _detect_auto_map_warning(raw_config, model_type, hf_weight_keys, hf_weight_shapes)
+    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys, auto_map_warning)
 
 
 def _build_vit_skeleton(
@@ -850,7 +1058,8 @@ def _build_vit_skeleton(
         "tensors": b.tensors,
         "notes": {"mode": "structure-only", "desc": f"Generated Vision Transformer skeleton from `{repo_id}`.", "layer_count": v_layers},
     }
-    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys)
+    auto_map_warning = _detect_auto_map_warning(raw_config, model_type, hf_weight_keys, hf_weight_shapes)
+    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys, auto_map_warning)
 
 
 def _build_encoder_only_skeleton(
@@ -1001,7 +1210,8 @@ def _build_encoder_only_skeleton(
         "tensors": b.tensors,
         "notes": {"mode": "structure-only", "desc": f"Generated encoder-only skeleton from `{repo_id}`.", "layer_count": num_layers},
     }
-    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys)
+    auto_map_warning = _detect_auto_map_warning(raw_config, model_type, hf_weight_keys, hf_weight_shapes)
+    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys, auto_map_warning)
 
 
 def _build_encoder_decoder_skeleton(
@@ -1282,7 +1492,8 @@ def _build_encoder_decoder_skeleton(
         "tensors": b.tensors,
         "notes": {"mode": "structure-only", "desc": f"Generated encoder-decoder skeleton from `{repo_id}`.", "layer_count": total_layers},
     }
-    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys)
+    auto_map_warning = _detect_auto_map_warning(raw_config, model_type, hf_weight_keys, hf_weight_shapes)
+    return _finalize_result(skeleton, trace, variants, b, True, hf_weight_shapes, hf_weight_keys, auto_map_warning)
 
 
 def build_skeleton_from_hf_data(
@@ -1396,7 +1607,8 @@ def build_skeleton_from_hf_data(
     norm_op = "rmsnorm" if use_rmsnorm else "layernorm"
     norm_eps = float(rms_eps if use_rmsnorm and rms_eps is not None else (ln_eps or 1e-5))
 
-    act_raw, k_act = _pick(cfg, "hidden_activation", "hidden_act", "activation_function", default="silu")
+    default_act = "relu2" if "ergo" in model_type else "silu"
+    act_raw, k_act = _pick(cfg, "hidden_activation", "hidden_act", "activation_function", "mlp_activation", default=default_act)
     act_op, act_label = _detect_activation(act_raw)
     gated_mlp = _detect_gated_mlp(model_type, cfg, act_op)
 
@@ -1412,8 +1624,26 @@ def build_skeleton_from_hf_data(
     block_size, _ = _pick(cfg, "max_position_embeddings", "n_positions", "n_ctx", default=2048)
     block_size = int(block_size or 2048)
 
-    sliding_window_raw, _ = _pick(cfg, "sliding_window")
+    sliding_window_raw, k_sw = _pick(cfg, "sliding_window", "local_attention_window")
     sliding_window = int(sliding_window_raw) if isinstance(sliding_window_raw, (int, float)) and sliding_window_raw > 0 else None
+    global_every_n_raw, k_global_n = _pick(cfg, "global_attention_every_n_layers", "full_attention_interval", "global_attn_every_n_layers")
+    global_every_n = int(global_every_n_raw) if isinstance(global_every_n_raw, (int, float)) and int(global_every_n_raw) > 0 else None
+
+    rp_dict = cfg.get("rope_parameters") if isinstance(cfg.get("rope_parameters"), dict) else {}
+    rp_full = rp_dict.get("full_attention") if "full_attention" in rp_dict else None
+    global_nope = bool(
+        cfg.get("global_nope")
+        or cfg.get("use_global_nope")
+        or cfg.get("nope_on_global_layers")
+        or cfg.get("no_rope_global")
+        or cfg.get("nope")
+        or cfg.get("nope_layer_interval")
+        or cfg.get("no_rope_layer_interval")
+        or "nope" in str(cfg.get("position_embedding_type") or "").lower()
+        or "nope" in str(cfg.get("global_position_embedding") or "").lower()
+        or ("full_attention" in rp_dict and (rp_full is None or (isinstance(rp_full, dict) and (rp_full.get("no_rope") or str(rp_full.get("rope_type") or "").lower() == "none"))))
+        or (global_every_n and global_every_n > 1 and ("ergo" in model_type or "ergo" in arch_name.lower() or "nope" in model_type))
+    )
 
     qk_norm = bool(
         cfg.get("qk_norm")
@@ -1428,21 +1658,95 @@ def build_skeleton_from_hf_data(
     softcap = float(softcap_raw) if isinstance(softcap_raw, (int, float)) and softcap_raw > 0 else None
     tie_embeddings = bool(_pick(cfg, "tie_word_embeddings", default=raw_config.get("tie_word_embeddings", False))[0])
 
-    # MoE detection
-    num_experts_raw, _ = _pick(cfg, "num_local_experts", "n_routed_experts", "num_experts")
+    # Dense first layer(s) & MoE detection (config.json aliases)
+    first_dense_inter_raw, k_first_dense_inter = _pick(cfg, "first_dense_intermediate_size")
+    dense_inter_raw, k_dense_inter = _pick(cfg, "dense_intermediate_size")
+    first_k_dense_raw, k_first_k_dense = _pick(cfg, "first_k_dense_replace", "first_k_dense_layers", "num_dense_layers")
+    first_k_dense = int(first_k_dense_raw) if isinstance(first_k_dense_raw, (int, float)) and int(first_k_dense_raw) > 0 else 0
+    if isinstance(first_dense_inter_raw, (int, float)) and int(first_dense_inter_raw) > 0:
+        if first_k_dense < 1:
+            first_k_dense = 1
+        dense_intermediate_size = int(first_dense_inter_raw)
+    elif isinstance(dense_inter_raw, (int, float)) and int(dense_inter_raw) > 0:
+        dense_intermediate_size = int(dense_inter_raw)
+    else:
+        dense_intermediate_size = intermediate_size
+
+    num_experts_raw, k_num_experts = _pick(cfg, "num_local_experts", "n_routed_experts", "num_experts", "num_routed_experts")
     num_experts = int(num_experts_raw) if isinstance(num_experts_raw, (int, float)) and num_experts_raw > 1 else 0
-    experts_per_tok = int(_pick(cfg, "num_experts_per_tok", "top_k", default=2)[0] or 2) if num_experts else 0
-    moe_inter = int(_pick(cfg, "moe_intermediate_size", default=intermediate_size)[0] or intermediate_size)
+    experts_per_tok_raw, k_topk = _pick(cfg, "num_experts_per_tok", "top_k", "num_selected_experts", "moe_top_k")
+    moe_inter_raw, k_moe_inter = _pick(cfg, "moe_intermediate_size", "expert_hidden_size", "expert_intermediate_size")
+    moe_inter = int(moe_inter_raw) if isinstance(moe_inter_raw, (int, float)) and int(moe_inter_raw) > 0 else intermediate_size
     shared_experts = int(_pick(cfg, "n_shared_experts", "num_shared_experts", default=0)[0] or 0)
     if not shared_experts and cfg.get("shared_expert_intermediate_size"):
         shared_experts = 1
-    shared_inter = int(cfg.get("shared_expert_intermediate_size") or moe_inter)
-    first_k_dense = int(_pick(cfg, "first_k_dense_replace", default=0)[0] or 0)
-    is_moe = num_experts > 1
+    shared_inter_raw, _ = _pick(cfg, "shared_expert_intermediate_size")
+    shared_inter = int(shared_inter_raw) if isinstance(shared_inter_raw, (int, float)) and int(shared_inter_raw) > 0 else moe_inter
+    latent_moe_dim_raw, _ = _pick(cfg, "latent_moe_dim")
+    latent_moe_dim = int(latent_moe_dim_raw) if isinstance(latent_moe_dim_raw, (int, float)) and int(latent_moe_dim_raw) > 0 else 0
 
-    # MLA detection (DeepSeek-V2 / V3)
+    # MLA detection (DeepSeek-V2 / V3 / Kimi)
     q_lora_rank = int(_pick(cfg, "q_lora_rank", default=0)[0] or 0)
     kv_lora_rank = int(_pick(cfg, "kv_lora_rank", default=0)[0] or 0)
+    qk_rope_head_dim = int(_pick(cfg, "qk_rope_head_dim", default=0)[0] or 0)
+
+    # Pre-graph checkpoint weight inspection (uses model.safetensors.index.json keys & optional shapes)
+    ckpt_info = _inspect_checkpoint_weights(
+        hf_weight_keys=hf_weight_keys,
+        hf_weight_shapes=hf_weight_shapes,
+        num_layers=num_layers,
+        qk_rope_head_dim=qk_rope_head_dim,
+    )
+    ckpt_inferred_fields: dict[str, Any] = {}
+    ckpt_inferred_notes: list[str] = []
+
+    if ckpt_info["has_qk_norm"] and not qk_norm:
+        qk_norm = True
+        ckpt_inferred_fields["qk_norm"] = f"True (from `{ckpt_info['matched_examples'].get('qk_norm', 'q_norm')}`)"
+        ckpt_inferred_notes.append("QK-RMSNorm")
+    if ckpt_info["num_experts"] > 1 and num_experts <= 1:
+        num_experts = ckpt_info["num_experts"]
+        ckpt_inferred_fields["num_experts"] = f"{num_experts} (from `{ckpt_info['matched_examples'].get('experts', 'experts.*')}`)"
+        ckpt_inferred_notes.append(f"{num_experts} routed MoE experts")
+    if num_experts > 1 and ckpt_info["first_k_dense"] > 0:
+        if first_k_dense == 0 or (k_first_k_dense is None and ckpt_info["first_k_dense"] > first_k_dense):
+            first_k_dense = ckpt_info["first_k_dense"]
+            ckpt_inferred_fields["first_k_dense"] = f"{first_k_dense} ({ckpt_info['matched_examples'].get('first_k_dense', f'first MoE at L{first_k_dense}')})"
+            ckpt_inferred_notes.append(f"first {first_k_dense} dense layer(s)")
+        elif k_first_k_dense is None and ckpt_info["first_k_dense"] == first_k_dense:
+            ckpt_inferred_fields["first_k_dense"] = f"{first_k_dense} confirmed ({ckpt_info['matched_examples'].get('first_k_dense', f'first MoE at L{first_k_dense}')})"
+            ckpt_inferred_notes.append(f"confirmed L0..L{first_k_dense - 1} dense")
+    if ckpt_info["shared_experts"] > 0 and shared_experts == 0:
+        shared_experts = ckpt_info["shared_experts"]
+        ckpt_inferred_fields["shared_experts"] = f"{shared_experts} (from `{ckpt_info['matched_examples'].get('shared_experts', 'shared_expert')}`)"
+        ckpt_inferred_notes.append(f"{shared_experts} shared expert(s)")
+    if ckpt_info["q_lora_rank"] > 0 and q_lora_rank == 0:
+        q_lora_rank = ckpt_info["q_lora_rank"]
+        ckpt_inferred_fields["q_lora_rank"] = f"{q_lora_rank} (from `{ckpt_info['matched_examples'].get('q_lora_rank', 'wq_a')}`)"
+        ckpt_inferred_notes.append(f"MLA q_lora_rank={q_lora_rank}")
+    if ckpt_info["kv_lora_rank"] > 0 and kv_lora_rank == 0:
+        kv_lora_rank = ckpt_info["kv_lora_rank"]
+        ckpt_inferred_fields["kv_lora_rank"] = f"{kv_lora_rank} (from `{ckpt_info['matched_examples'].get('kv_lora_rank', 'wkv_a')}`)"
+        ckpt_inferred_notes.append(f"MLA kv_lora_rank={kv_lora_rank}")
+    if ckpt_info["dense_intermediate_size"] > 0 and first_dense_inter_raw is None and dense_inter_raw is None and first_k_dense > 0:
+        dense_intermediate_size = ckpt_info["dense_intermediate_size"]
+        ckpt_inferred_fields["dense_intermediate_size"] = f"{dense_intermediate_size} (from `{ckpt_info['matched_examples'].get('dense_intermediate_size', 'layers.0.mlp')}`)"
+        ckpt_inferred_notes.append(f"L0 dense width {dense_intermediate_size:,}")
+    if ckpt_info["moe_intermediate_size"] > 0 and k_moe_inter is None and num_experts > 1:
+        moe_inter = ckpt_info["moe_intermediate_size"]
+        if shared_inter_raw is None:
+            shared_inter = moe_inter
+        ckpt_inferred_fields["moe_intermediate_size"] = f"{moe_inter} (from `{ckpt_info['matched_examples'].get('moe_intermediate_size', 'experts')}`)"
+        ckpt_inferred_notes.append(f"expert width {moe_inter:,}")
+
+    is_moe = num_experts > 1
+    if is_moe:
+        if isinstance(experts_per_tok_raw, (int, float)) and int(experts_per_tok_raw) > 0:
+            experts_per_tok = int(experts_per_tok_raw)
+        else:
+            experts_per_tok = 8 if num_experts >= 64 else 2
+    else:
+        experts_per_tok = 0
 
     read_fields: dict[str, Any] = {
         "model_type": model_type,
@@ -1466,13 +1770,25 @@ def build_skeleton_from_hf_data(
     if global_head_dim != head_dim:
         read_fields["global_head_dim"] = global_head_dim
     if sliding_window:
-        read_fields["sliding_window"] = sliding_window
+        read_fields[f"sliding_window ({k_sw or 'sliding_window'})"] = sliding_window
+    if global_every_n:
+        read_fields[f"global_every_n ({k_global_n})"] = f"every {global_every_n} layers ({global_every_n - 1}:1 local:global)" if global_every_n > 1 else "all global"
+    if global_nope:
+        read_fields["global_nope"] = "RoPE on local layers, NoPE on global layers"
+    if first_k_dense > 0:
+        read_fields["first_k_dense"] = f"{first_k_dense} dense layer(s) (width {dense_intermediate_size:,})"
+    elif dense_inter_raw is not None:
+        read_fields["dense_intermediate_size"] = dense_intermediate_size
     if num_kv_shared:
         read_fields["num_kv_shared_layers"] = num_kv_shared
     if ple_dim:
         read_fields["per_layer_embedding_dim"] = ple_dim
     if is_moe:
-        read_fields["moe"] = f"{num_experts} routed experts, top-{experts_per_tok}" + (f" + {shared_experts} shared" if shared_experts else "")
+        read_fields["moe"] = (
+            f"{num_experts} routed experts, top-{experts_per_tok}, width {moe_inter:,}"
+            + (f" + {shared_experts} shared" if shared_experts else "")
+            + (f" (latent dim {latent_moe_dim:,})" if latent_moe_dim else "")
+        )
     if softcap:
         read_fields["final_logit_softcapping"] = softcap
     if q_lora_rank:
@@ -1487,26 +1803,51 @@ def build_skeleton_from_hf_data(
         "fields": read_fields,
     })
 
+    if ckpt_inferred_fields:
+        trace.append({
+            "step": "Checkpoint",
+            "title": f"Inferred {len(ckpt_inferred_fields)} architectural detail(s) from weight index",
+            "detail": f"Inspected {ckpt_info['key_count']:,} checkpoint keys from model.safetensors.index.json: " + " · ".join(ckpt_inferred_notes),
+            "fields": ckpt_inferred_fields,
+        })
+
     motifs: list[str] = []
     if vision_cfg:
         motifs.append("Vision ViT encoder + projector")
     if audio_cfg:
         motifs.append("Audio Conformer encoder + projector")
+    if global_every_n and global_every_n > 1:
+        swa_lbl = f"SWA-{sliding_window}" if sliding_window else "Sliding"
+        glob_lbl = "Global NoPE" if global_nope else "Full"
+        motifs.append(f"{global_every_n - 1}:1 {swa_lbl} + {glob_lbl}")
     if num_kv_heads < num_heads:
         motifs.append(f"GQA ({num_heads}:{num_kv_heads}, {num_heads // num_kv_heads}× KV repeat)")
     elif num_kv_heads == 1 and num_heads > 1:
         motifs.append("MQA (1 KV head)")
     else:
         motifs.append(f"MHA ({num_heads} heads)")
-    motifs.append("RoPE" if uses_rope else "Learned positional embeddings")
+    if global_nope:
+        motifs.append("Local RoPE + Global NoPE")
+    else:
+        motifs.append("RoPE" if uses_rope else "Learned positional embeddings")
     if qk_norm:
         motifs.append("Per-head QK-RMSNorm")
     if sandwich_norm:
         motifs.append("Pre+Post sandwich RMSNorm")
+    if q_lora_rank or kv_lora_rank:
+        motifs.append(f"MLA (q_lora={q_lora_rank or 'none'}, kv_lora={kv_lora_rank or 'none'})")
     if is_moe:
-        motifs.append(f"Sparse MoE ({num_experts} experts, top-{experts_per_tok})")
+        moe_prefix = f"LatentMoE (dim {latent_moe_dim:,}, " if latent_moe_dim else "Sparse MoE ("
+        motifs.append(
+            f"{moe_prefix}{num_experts} {act_label} experts, top-{experts_per_tok}"
+            + (f" + {shared_experts} shared" if shared_experts else "")
+            + ")"
+        )
+        if first_k_dense > 0:
+            motifs.append(f"First {first_k_dense} Dense ({dense_intermediate_size:,})")
     elif gated_mlp:
-        motifs.append(f"{'GeGLU' if act_op == 'gelu' else 'SwiGLU'} gated MLP")
+        glu_name = "GeGLU" if act_op == "gelu" else ("ReLU²-GLU" if act_op == "relu2" else "SwiGLU")
+        motifs.append(f"{glu_name} gated MLP")
     else:
         motifs.append(f"2-layer {act_label} MLP")
     if num_kv_shared:
@@ -1524,7 +1865,7 @@ def build_skeleton_from_hf_data(
     })
 
     schedule = _infer_layer_schedule(
-        num_layers, cfg, model_type, sliding_window, num_kv_shared, first_k_dense, is_moe
+        num_layers, cfg, model_type, sliding_window, num_kv_shared, first_k_dense, is_moe, global_every_n=global_every_n
     )
     use_representative = num_layers > 4
 
@@ -1534,6 +1875,7 @@ def build_skeleton_from_hf_data(
             idx = entry["layer"]
             variants.append({
                 "layer": idx,
+                "source_layer": idx,
                 "label": f"Layer {idx + 1}",
                 "attention": entry["attention"],
                 "kv": entry["kv"],
@@ -1551,11 +1893,24 @@ def build_skeleton_from_hf_data(
             parts = []
             if entry["kv"] == "shared":
                 parts.append("Q-only")
-            parts.append("Sliding" if entry["attention"] == "sliding" else "Full")
+            attn_kind = entry["attention"]
+            if attn_kind == "sliding":
+                parts.append(f"SWA-{sliding_window}" if (sliding_window and global_every_n) else "Sliding")
+            elif attn_kind == "kda":
+                parts.append("KDA Linear")
+            elif attn_kind in ("deltanet", "delta"):
+                parts.append("DeltaNet")
+            elif attn_kind == "ssm":
+                parts.append("SSM")
+            elif attn_kind == "sparse":
+                parts.append("Sparse")
+            else:
+                parts.append("Global NoPE" if global_nope else "Full")
             if is_moe:
                 parts.append("MoE" if entry["ffn"] == "moe" else "Dense")
             variants.append({
                 "layer": v_idx,
+                "source_layer": entry["layer"],
                 "label": "\n".join(parts) if len(parts) > 1 else f"{parts[0]} attention",
                 "attention": entry["attention"],
                 "kv": entry["kv"],
@@ -1631,10 +1986,17 @@ def build_skeleton_from_hf_data(
 
     for v in variants:
         layer = v["layer"]
+        source_layer = v.get("source_layer", layer)
         prefix = f"L{layer}"
         is_sliding = v["attention"] == "sliding"
         is_shared_kv = v["kv"] == "shared"
         is_moe_layer = v["ffn"] == "moe"
+        layer_uses_rope = uses_rope and not (global_nope and v["attention"] == "full")
+        layer_dense_inter = (
+            dense_intermediate_size
+            if (not is_moe_layer and (is_moe or source_layer < first_k_dense or dense_inter_raw is not None))
+            else intermediate_size
+        )
         hdim = head_dim if is_sliding else global_head_dim
         q_dim = num_heads * hdim
         kv_dim = num_kv_heads * hdim
@@ -1697,7 +2059,7 @@ def build_skeleton_from_hf_data(
                 f"model.layers.{layer}.self_attn.q_norm.weight", "attention", layer, f"{prefix}.q_norm",
                 epsilon=norm_eps, extra_attrs={"heads": num_heads, "head_dim": hdim},
             )
-        if uses_rope:
+        if layer_uses_rope:
             q_rot = b.add_tensor(f"{prefix}.q_rope", [num_heads, T, hdim], "activation", "Q after RoPE")
             b.node(f"{prefix}.q_rope_op", "rope", "Q RoPE", [q_cur], q_rot, "attention", layer, {
                 "theta": rope_theta, "heads": num_heads, "head_dim": hdim,
@@ -1724,14 +2086,33 @@ def build_skeleton_from_hf_data(
             })
             k_cur, v_cur = k_heads, v_heads
         else:
-            k_flat = b.linear(
-                f"{prefix}.k_proj", "K projection", pre_attn, kv_dim, hidden_size,
-                f"model.layers.{layer}.self_attn.k_proj.weight", "attention", layer, f"{prefix}.k"
-            )
-            v_flat = b.linear(
-                f"{prefix}.v_proj", "V projection", pre_attn, kv_dim, hidden_size,
-                f"model.layers.{layer}.self_attn.v_proj.weight", "attention", layer, f"{prefix}.v"
-            )
+            if kv_lora_rank > 0:
+                kv_a = b.linear(
+                    f"{prefix}.kv_a_proj", "KV down-projection", pre_attn, kv_lora_rank, hidden_size,
+                    f"model.layers.{layer}.self_attn.kv_a_proj.weight", "attention", layer, f"{prefix}.kv_a"
+                )
+                kv_a_n = b.norm(
+                    f"{prefix}.kv_a_norm", norm_op, "KV latent RMSNorm", kv_a, kv_lora_rank,
+                    f"model.layers.{layer}.self_attn.kv_a_layernorm.weight", "attention", layer, f"{prefix}.kv_a_norm",
+                    epsilon=norm_eps,
+                )
+                k_flat = b.linear(
+                    f"{prefix}.k_proj", "K up-projection", kv_a_n, kv_dim, kv_lora_rank,
+                    f"model.layers.{layer}.self_attn.k_b_proj.weight", "attention", layer, f"{prefix}.k"
+                )
+                v_flat = b.linear(
+                    f"{prefix}.v_proj", "V up-projection", kv_a_n, kv_dim, kv_lora_rank,
+                    f"model.layers.{layer}.self_attn.v_b_proj.weight", "attention", layer, f"{prefix}.v"
+                )
+            else:
+                k_flat = b.linear(
+                    f"{prefix}.k_proj", "K projection", pre_attn, kv_dim, hidden_size,
+                    f"model.layers.{layer}.self_attn.k_proj.weight", "attention", layer, f"{prefix}.k"
+                )
+                v_flat = b.linear(
+                    f"{prefix}.v_proj", "V projection", pre_attn, kv_dim, hidden_size,
+                    f"model.layers.{layer}.self_attn.v_proj.weight", "attention", layer, f"{prefix}.v"
+                )
             k_h = b.add_tensor(f"{prefix}.k_heads", [num_kv_heads, T, hdim], "activation", "K heads")
             v_h = b.add_tensor(f"{prefix}.v_heads", [num_kv_heads, T, hdim], "activation", "V heads")
             b.node(f"{prefix}.k_reshape", "reshape_heads", "K heads", [k_flat], k_h, "attention", layer, {
@@ -1749,7 +2130,7 @@ def build_skeleton_from_hf_data(
                     epsilon=norm_eps, extra_attrs={"heads": num_kv_heads, "head_dim": hdim},
                 )
                 k_node_id = f"{prefix}.k_norm"
-            if uses_rope:
+            if layer_uses_rope:
                 k_rot = b.add_tensor(f"{prefix}.k_rope", [num_kv_heads, T, hdim], "activation", "K after RoPE")
                 b.node(f"{prefix}.k_rope_op", "rope", "K RoPE", [k_cur], k_rot, "attention", layer, {
                     "theta": rope_theta, "heads": num_kv_heads, "head_dim": hdim,
@@ -1840,18 +2221,33 @@ def build_skeleton_from_hf_data(
                 "experts": num_experts, "top_k": experts_per_tok,
             })
             routed = b.add_tensor(f"{prefix}.moe_routed", [T, hidden_size], "activation", "Routed experts output")
+            moe_act_name = (
+                "ReLU²-GLU" if (gated_mlp and act_op == "relu2")
+                else ("GeGLU" if (gated_mlp and act_op == "gelu") else ("SwiGLU" if gated_mlp else act_label))
+            )
+            moe_attrs: dict[str, Any] = {
+                "experts": num_experts,
+                "active": experts_per_tok,
+                "expert_dim": moe_inter,
+                "activation": moe_act_name,
+            }
+            if latent_moe_dim > 0:
+                moe_attrs["latent_dim"] = latent_moe_dim
             b.node(f"{prefix}.experts", "moe_experts", f"{num_experts} experts · top-{experts_per_tok}",
-                   [pre_ffn, route], routed, "mlp", layer, {
-                       "experts": num_experts, "active": experts_per_tok, "expert_dim": moe_inter,
-                       "activation": "SwiGLU" if gated_mlp else act_label,
-                   })
+                   [pre_ffn, route], routed, "mlp", layer, moe_attrs)
             if shared_experts > 0:
                 sg = b.linear(f"{prefix}.shared_gate", "Shared expert gate", pre_ffn, shared_inter, hidden_size,
                               f"model.layers.{layer}.mlp.shared_expert.gate_proj.weight", "mlp", layer, f"{prefix}.shared_gate")
                 su = b.linear(f"{prefix}.shared_up", "Shared expert up", pre_ffn, shared_inter, hidden_size,
                               f"model.layers.{layer}.mlp.shared_expert.up_proj.weight", "mlp", layer, f"{prefix}.shared_up")
-                sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
-                b.node(f"{prefix}.shared_act", "swiglu", f"{act_label}(gate) × up", [sg, su], sa, "mlp", layer, {})
+                if act_op == "silu":
+                    sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
+                    b.node(f"{prefix}.shared_act", "swiglu", f"{act_label}(gate) × up", [sg, su], sa, "mlp", layer, {})
+                else:
+                    sg_act = b.add_tensor(f"{prefix}.shared_gate_act", [T, shared_inter], "activation", f"{act_label}(gate)")
+                    b.node(f"{prefix}.shared_act_op", act_op, f"Shared {act_label}", [sg], sg_act, "mlp", layer, {})
+                    sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
+                    b.node(f"{prefix}.shared_mul", "multiply", "Shared gate × up", [sg_act, su], sa, "mlp", layer, {})
                 sd = b.linear(f"{prefix}.shared_down", "Shared expert down", sa, hidden_size, shared_inter,
                               f"model.layers.{layer}.mlp.shared_expert.down_proj.weight", "mlp", layer, f"{prefix}.shared_down")
                 ffn_out = b.add_tensor(f"{prefix}.moe_out", [T, hidden_size], "activation", "MoE output")
@@ -1860,30 +2256,30 @@ def build_skeleton_from_hf_data(
                 ffn_out = routed
         elif gated_mlp:
             gate = b.linear(
-                f"{prefix}.gate_proj", "Gate projection", pre_ffn, intermediate_size, hidden_size,
+                f"{prefix}.gate_proj", "Gate projection", pre_ffn, layer_dense_inter, hidden_size,
                 f"model.layers.{layer}.mlp.gate_proj.weight", "mlp", layer, f"{prefix}.gate"
             )
             up = b.linear(
-                f"{prefix}.up_proj", "Up projection", pre_ffn, intermediate_size, hidden_size,
+                f"{prefix}.up_proj", "Up projection", pre_ffn, layer_dense_inter, hidden_size,
                 f"model.layers.{layer}.mlp.up_proj.weight", "mlp", layer, f"{prefix}.up"
             )
-            act_t = b.add_tensor(f"{prefix}.act", [T, intermediate_size], "activation", f"{act_label}(gate)")
+            act_t = b.add_tensor(f"{prefix}.act", [T, layer_dense_inter], "activation", f"{act_label}(gate)")
             b.node(f"{prefix}.act_op", act_op, act_label, [gate], act_t, "mlp", layer, {})
-            fused = b.add_tensor(f"{prefix}.fused", [T, intermediate_size], "activation", f"{act_label}(gate) × up")
+            fused = b.add_tensor(f"{prefix}.fused", [T, layer_dense_inter], "activation", f"{act_label}(gate) × up")
             b.node(f"{prefix}.multiply", "multiply", "Gate × up", [act_t, up], fused, "mlp", layer, {})
             ffn_out = b.linear(
-                f"{prefix}.down_proj", "Down projection", fused, hidden_size, intermediate_size,
+                f"{prefix}.down_proj", "Down projection", fused, hidden_size, layer_dense_inter,
                 f"model.layers.{layer}.mlp.down_proj.weight", "mlp", layer, f"{prefix}.down"
             )
         else:
             up = b.linear(
-                f"{prefix}.fc_in", "MLP up", pre_ffn, intermediate_size, hidden_size,
+                f"{prefix}.fc_in", "MLP up", pre_ffn, layer_dense_inter, hidden_size,
                 f"model.layers.{layer}.mlp.c_fc.weight", "mlp", layer, f"{prefix}.fc_in"
             )
-            act_t = b.add_tensor(f"{prefix}.act", [T, intermediate_size], "activation", act_label)
+            act_t = b.add_tensor(f"{prefix}.act", [T, layer_dense_inter], "activation", act_label)
             b.node(f"{prefix}.act_op", act_op, act_label, [up], act_t, "mlp", layer, {})
             ffn_out = b.linear(
-                f"{prefix}.fc_out", "MLP down", act_t, hidden_size, intermediate_size,
+                f"{prefix}.fc_out", "MLP down", act_t, hidden_size, layer_dense_inter,
                 f"model.layers.{layer}.mlp.c_proj.weight", "mlp", layer, f"{prefix}.fc_out"
             )
 
@@ -1924,10 +2320,92 @@ def build_skeleton_from_hf_data(
             "attention": v["attention"],
             "kv": v["kv"],
             "ffn": v["ffn"],
+            **({"dense": v["ffn"] == "dense"} if is_moe else {}),
             "engram": False,
         }
         for v in variants
     }
+    model_cfg: dict[str, Any] = {
+        "model_type": model_type,
+        "hidden_size": hidden_size,
+        "num_hidden_layers": num_layers,
+        "num_attention_heads": num_heads,
+        "num_key_value_heads": num_kv_heads,
+        "head_dim": head_dim,
+        "global_head_dim": global_head_dim,
+        "intermediate_size": intermediate_size,
+        "vocab_size": vocab_size,
+        "sliding_window": sliding_window,
+        "num_kv_shared_layers": num_kv_shared,
+        "n_routed_experts": num_experts,
+        "num_experts_per_tok": experts_per_tok,
+        "tie_word_embeddings": tie_embeddings,
+        "hidden_act": act_op,
+    }
+    if global_every_n:
+        model_cfg["global_attention_every_n_layers"] = global_every_n
+    if global_nope:
+        model_cfg["global_nope"] = True
+    if block_size:
+        model_cfg["max_position_embeddings"] = int(block_size)
+    model_cfg["uses_rope"] = bool(uses_rope)
+    if uses_rope:
+        model_cfg["rope_theta"] = float(rope_theta)
+        if isinstance(rp_full, dict) and rp_full.get("rope_theta"):
+            try:
+                g_theta = float(rp_full["rope_theta"])
+                if g_theta != float(rope_theta):
+                    model_cfg["rope_theta_global"] = g_theta
+            except (TypeError, ValueError):
+                pass
+        p_rot = _pick(cfg, "partial_rotary_factor")[0]
+        if p_rot is None and isinstance(rp_full, dict):
+            p_rot = rp_full.get("partial_rotary_factor")
+        if p_rot is None and isinstance(rp_dict, dict):
+            p_rot = rp_dict.get("partial_rotary_factor")
+        if isinstance(p_rot, (int, float)) and float(p_rot) > 0:
+            model_cfg["partial_rotary_factor"] = float(p_rot)
+        rs_raw = cfg.get("rope_scaling")
+        if not isinstance(rs_raw, dict) and isinstance(rp_full, dict) and rp_full.get("factor"):
+            rs_raw = rp_full
+        if isinstance(rs_raw, dict):
+            rs_compact: dict[str, Any] = {}
+            r_type = rs_raw.get("type") or rs_raw.get("rope_type")
+            if r_type:
+                rs_compact["type"] = str(r_type)
+            if isinstance(rs_raw.get("factor"), (int, float)):
+                rs_compact["factor"] = float(rs_raw["factor"])
+            if isinstance(rs_raw.get("original_max_position_embeddings"), (int, float)):
+                rs_compact["original_max_position_embeddings"] = int(rs_raw["original_max_position_embeddings"])
+            if rs_compact:
+                model_cfg["rope_scaling"] = rs_compact
+    if qk_norm:
+        model_cfg["qk_norm"] = True
+    if first_k_dense > 0:
+        model_cfg["first_k_dense_replace"] = first_k_dense
+    if first_dense_inter_raw is not None or (first_k_dense > 0 and dense_intermediate_size != intermediate_size):
+        model_cfg["first_dense_intermediate_size"] = dense_intermediate_size
+    elif dense_inter_raw is not None:
+        model_cfg["dense_intermediate_size"] = dense_intermediate_size
+    if is_moe:
+        model_cfg["num_experts"] = num_experts
+        model_cfg["moe_intermediate_size"] = moe_inter
+    if shared_experts > 0:
+        model_cfg["n_shared_experts"] = shared_experts
+    if latent_moe_dim > 0:
+        model_cfg["latent_moe_dim"] = latent_moe_dim
+    if q_lora_rank > 0:
+        model_cfg["q_lora_rank"] = q_lora_rank
+    if kv_lora_rank > 0:
+        model_cfg["kv_lora_rank"] = kv_lora_rank
+    model_cfg.update(extra_cfg_meta)
+
+    layer_map_title = (
+        f"{num_layers}-layer forward order ({global_every_n - 1}:1 "
+        f"{f'SWA-{sliding_window}' if sliding_window else 'Sliding'} + {'Global NoPE' if global_nope else 'Full'})"
+        if (global_every_n and global_every_n > 1)
+        else f"{num_layers}-layer forward order"
+    )
 
     skeleton: dict[str, Any] = {
         "schema_version": "0.1.0",
@@ -1937,28 +2415,12 @@ def build_skeleton_from_hf_data(
             "id": re.sub(r"[^a-zA-Z0-9._-]+", "-", repo_id.lower()),
             "name": pretty_name,
             "architecture": arch_name,
-            "config": {
-                "model_type": model_type,
-                "hidden_size": hidden_size,
-                "num_hidden_layers": num_layers,
-                "num_attention_heads": num_heads,
-                "num_key_value_heads": num_kv_heads,
-                "head_dim": head_dim,
-                "global_head_dim": global_head_dim,
-                "intermediate_size": intermediate_size,
-                "vocab_size": vocab_size,
-                "sliding_window": sliding_window,
-                "num_kv_shared_layers": num_kv_shared,
-                "n_routed_experts": num_experts,
-                "num_experts_per_tok": experts_per_tok,
-                "tie_word_embeddings": tie_embeddings,
-                **extra_cfg_meta,
-            },
+            "config": model_cfg,
             "layer_mode": "representative" if use_representative else "full",
             "layer_labels": layer_labels,
             "layer_schedule": schedule if use_representative else None,
             "layer_details": layer_details if use_representative else None,
-            "layer_map_title": f"{num_layers}-layer forward order",
+            "layer_map_title": layer_map_title,
             "layer_map_subtitle": " · ".join(motifs[:3]),
             "precision": str(cfg.get("torch_dtype") or raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
@@ -1990,7 +2452,10 @@ def build_skeleton_from_hf_data(
         skeleton["model"].pop("layer_schedule", None)
         skeleton["model"].pop("layer_details", None)
 
-    return _finalize_result(skeleton, trace, variants, b, use_representative, hf_weight_shapes, hf_weight_keys)
+    auto_map_warning = _detect_auto_map_warning(raw_config, model_type, hf_weight_keys, hf_weight_shapes)
+    return _finalize_result(
+        skeleton, trace, variants, b, use_representative, hf_weight_shapes, hf_weight_keys, auto_map_warning
+    )
 
 
 def _fetch_json(url: str) -> dict[str, Any]:
@@ -2011,12 +2476,28 @@ def main() -> int:
     print(f"Fetching {cfg_url} ...", file=sys.stderr)
     raw_cfg = _fetch_json(cfg_url)
 
+    files_read = ["config.json"]
+    weight_keys: list[str] | None = None
+    weight_shapes: dict[str, list[int]] | None = None
+    try:
+        idx_url = f"https://huggingface.co/{repo_id}/resolve/{revision}/model.safetensors.index.json"
+        idx_json = _fetch_json(idx_url)
+        if isinstance(idx_json, dict) and isinstance(idx_json.get("weight_map"), dict):
+            weight_keys = list(idx_json["weight_map"].keys())
+            files_read.append("model.safetensors.index.json")
+        if isinstance(idx_json, dict) and isinstance(idx_json.get("weight_shapes"), dict):
+            weight_shapes = idx_json["weight_shapes"]
+    except Exception:
+        pass
+
     result = build_skeleton_from_hf_data(
         repo_id=repo_id,
         raw_config=raw_cfg,
         revision=revision,
         seq_len=args.seq_len,
-        files_read=["config.json"],
+        hf_weight_shapes=weight_shapes,
+        hf_weight_keys=weight_keys,
+        files_read=files_read,
     )
     for item in result["trace"]:
         print(f"  [{item['step']}] {item['title']}: {item['detail']}", file=sys.stderr)

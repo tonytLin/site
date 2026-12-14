@@ -93,7 +93,7 @@ async function fetchOptionalJson(url) {
 	}
 }
 
-export async function generateFromHuggingFace(rawInput, onProgress) {
+export async function generateFromHuggingFace(rawInput, onProgress, options = {}) {
 	const { repoId, revision } = parseHfUrl(rawInput);
 	const filesRead = [];
 
@@ -135,15 +135,20 @@ export async function generateFromHuggingFace(rawInput, onProgress) {
 	const indexJson = await fetchOptionalJson(
 		`https://huggingface.co/${repoId}/resolve/${revision}/model.safetensors.index.json`
 	);
-	let weightKeys = null;
+	let weightKeys = Array.isArray(options?.weightKeys) ? options.weightKeys : null;
+	let weightShapes =
+		options?.weightShapes && typeof options.weightShapes === 'object' ? options.weightShapes : null;
 	if (indexJson && indexJson.weight_map && typeof indexJson.weight_map === 'object') {
 		weightKeys = Object.keys(indexJson.weight_map);
 		filesRead.push('model.safetensors.index.json');
+		if (!weightShapes && indexJson.weight_shapes && typeof indexJson.weight_shapes === 'object') {
+			weightShapes = indexJson.weight_shapes;
+		}
 		onProgress?.({
 			step: 'Metadata',
 			status: 'done',
 			title: 'Read model.safetensors.index.json',
-			detail: `Found ${weightKeys.length.toLocaleString()} checkpoint weight tensor names for cross-verification.`,
+			detail: `Found ${weightKeys.length.toLocaleString()} checkpoint weight tensor names for architecture inference & cross-verification.`,
 		});
 	} else {
 		onProgress?.({
@@ -168,6 +173,7 @@ export async function generateFromHuggingFace(rawInput, onProgress) {
 	pyodide.globals.set('_hf_config_json', JSON.stringify(rawConfig));
 	pyodide.globals.set('_hf_files_json', JSON.stringify(filesRead));
 	pyodide.globals.set('_hf_weight_keys_json', weightKeys ? JSON.stringify(weightKeys) : '');
+	pyodide.globals.set('_hf_weight_shapes_json', weightShapes ? JSON.stringify(weightShapes) : '');
 
 	const resultJson = await pyodide.runPythonAsync(`
 import json
@@ -176,10 +182,12 @@ import generate_from_hf
 _cfg = json.loads(_hf_config_json)
 _files = json.loads(_hf_files_json)
 _wkeys = json.loads(_hf_weight_keys_json) if _hf_weight_keys_json else None
+_wshapes = json.loads(_hf_weight_shapes_json) if _hf_weight_shapes_json else None
 _out = generate_from_hf.build_skeleton_from_hf_data(
     repo_id=_hf_repo_id,
     raw_config=_cfg,
     revision=_hf_revision,
+    hf_weight_shapes=_wshapes,
     hf_weight_keys=_wkeys,
     files_read=_files,
 )
@@ -195,6 +203,7 @@ json.dumps(_out)
 		skeleton: result.skeleton,
 		trace: result.trace,
 		verification: result.verification,
+		autoMapWarning: result.auto_map_warning || null,
 		text: JSON.stringify(result.skeleton, null, 2),
 	};
 }
@@ -225,6 +234,7 @@ export function saveCachedSkeleton(entry) {
 			skeleton: entry.skeleton,
 			trace: entry.trace || [],
 			verification: entry.verification || null,
+			autoMapWarning: entry.autoMapWarning || null,
 		});
 		while (list.length > MAX_CACHE_ENTRIES) list.pop();
 		localStorage.setItem(CACHE_KEY, JSON.stringify(list));
@@ -242,6 +252,7 @@ export function saveCachedSkeleton(entry) {
 				skeleton: e.skeleton,
 				trace: e.trace || [],
 				verification: e.verification || null,
+				autoMapWarning: e.autoMapWarning || null,
 			}));
 			localStorage.setItem(CACHE_KEY, JSON.stringify(trimmed));
 			return true;
