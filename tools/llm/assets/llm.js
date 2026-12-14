@@ -60,8 +60,6 @@ const modelCardPinBtn = document.getElementById('llm-model-card-pin');
 const modelCardHideBtn = document.getElementById('llm-model-card-hide');
 const modelCtxWrap = document.getElementById('llm-model-context');
 const modelCtxSummary = document.getElementById('llm-model-ctx-summary');
-const modelCtxToggle = document.getElementById('llm-model-ctx-toggle');
-const modelCtxDetail = document.getElementById('llm-model-ctx-detail');
 const layerMapContainer = document.getElementById('llm-layer-map');
 const headStack = stage ? stage.querySelector('.llm-head-stack') : null;
 const panel = document.getElementById('llm-panel');
@@ -2508,7 +2506,7 @@ function renderSkeleton(skeleton) {
 			`${totalLayers} layers · ${nodes.length} ops · ${edges.length} edges`,
 			`${tensorCount} tensor shapes · ${representative ? `${presentLayers.length} variants + ${totalLayers}-layer map` : `${presentLayers.length} layers`} · seq ${sequenceLength}`,
 		];
-	updateModelCard(modelName, cardLines, buildContextRopeInfo(skeleton));
+	updateModelCard(modelName, cardLines, buildContextInfo(skeleton));
 	updateHeadToggle(skeleton);
 	finalizeBuild();
 	renderCurrentTokenJourney(skeleton);
@@ -2541,169 +2539,65 @@ function formatCompactContext(n) {
 	return Math.round(n).toLocaleString();
 }
 
-function ropeMaxWavelength(theta, dRot) {
-	const d = Math.max(2, Number(dRot) || 2);
-	return 2 * Math.PI * Math.pow(Math.max(10, theta), (d - 2) / d);
-}
-
-function buildContextRopeInfo(skeleton) {
+function buildContextInfo(skeleton) {
 	if (!skeleton || !skeleton.model) return null;
 	const cfg = skeleton.model.config || {};
 	const nodes = (skeleton.graph && Array.isArray(skeleton.graph.nodes)) ? skeleton.graph.nodes : [];
-	const cardLines = Array.isArray(skeleton.model.card_lines) ? skeleton.model.card_lines : [];
-	const archText = [skeleton.model.name, skeleton.model.architecture, skeleton.model.layer_map_title, ...cardLines]
-		.filter(Boolean)
-		.join(' ');
-	const sampleT = (skeleton.input && Number.isFinite(skeleton.input.sequence_length))
-		? skeleton.input.sequence_length
-		: (Number.isFinite(skeleton.model.sequence_length) ? skeleton.model.sequence_length : 12);
 
 	const ropeNodes = nodes.filter((n) => n && n.op === 'rope' && !(n.attrs && n.attrs.inverse));
-	const posNode = nodes.find((n) => n && (n.id === 'embed.position_lookup' || n.op === 'positional_embedding'));
+	const posNode = nodes.find((n) => n && (n.id === 'embed.position_lookup' || n.id === 'embed.pos_lookup' || n.op === 'positional_embedding'));
 	const hasSsm = nodes.some((n) => n && (n.op === 'ssm_scan' || n.op === 'mamba_scan'));
 	const hasAttn = nodes.some((n) => n && (n.op === 'qk_dot' || n.op === 'sparse_attention' || n.op === 'flash_attn'));
 
-	const rawMaxCtx = cfg.max_position_embeddings ?? cfg.block_size ?? cfg.n_positions ?? cfg.n_ctx ?? skeleton.model.n_ctx ?? posNode?.attrs?.block_size ?? null;
+	const encPos = Number(cfg.max_source_positions);
+	const decPos = Number(cfg.max_target_positions);
+	if (Number.isFinite(encPos) && encPos > 0 && Number.isFinite(decPos) && decPos > 0) {
+		return `Max context: ${encPos.toLocaleString()} enc / ${decPos.toLocaleString()} dec positions`;
+	}
+
+	const rawMaxCtx = cfg.max_position_embeddings
+		?? cfg.n_positions
+		?? cfg.max_sequence_length
+		?? cfg.max_seq_len
+		?? cfg.seq_length
+		?? cfg.block_size
+		?? cfg.n_ctx
+		?? skeleton.model.n_ctx
+		?? posNode?.attrs?.block_size
+		?? null;
 	const maxCtx = Number.isFinite(Number(rawMaxCtx)) && Number(rawMaxCtx) > 0 ? Number(rawMaxCtx) : null;
-	const slidingWin = cfg.sliding_window ?? cfg.local_attention_window ?? null;
-	const hasNoPE = Boolean(cfg.global_nope || /\bNoPE\b/i.test(archText));
+
+	if (!maxCtx) {
+		if (hasSsm && !hasAttn && ropeNodes.length === 0) {
+			return 'Max context: Unbounded (O(T) recurrent SSM state)';
+		}
+		return null;
+	}
+
+	const parts = [
+		maxCtx >= 1024
+			? `Max context: ${formatCompactContext(maxCtx)} (${maxCtx.toLocaleString()} tokens)`
+			: `Max context: ${maxCtx.toLocaleString()} tokens`,
+	];
+
+	const slidingWin = Number(cfg.sliding_window ?? cfg.local_attention_window);
+	if (Number.isFinite(slidingWin) && slidingWin > 0) {
+		parts.push(`SWA-${slidingWin}`);
+	}
+
+	const ropeTheta = Number(cfg.rope_theta);
+	if (Number.isFinite(ropeTheta) && ropeTheta > 0) {
+		parts.push(`rope_theta ${formatCompactContext(ropeTheta)}`);
+	}
+
 	const ropeScaling = (cfg.rope_scaling && typeof cfg.rope_scaling === 'object') ? cfg.rope_scaling : null;
-
-	// Case 1: Pure SSM (no fixed context or RoPE limit)
-	if (hasSsm && !hasAttn && ropeNodes.length === 0) {
-		const stateN = cfg.state_size || 128;
-		return {
-			summary: `Max ctx: Unbounded (O(T)) · Recurrent SSM state (N=${stateN}, no RoPE)`,
-			toggleLabel: 'Context math',
-			detailLines: [
-				`Pure recurrent state hₜ = Aₜhₜ₋₁ + Bₜxₜ (N=${stateN}) compresses history into fixed state without position tables or RoPE phase wrap.`,
-				`Practical horizon is limited by memory decay over distance; rendered graph dims use sample length T=${sampleT}.`,
-			],
-		};
+	if (ropeScaling && (ropeScaling.type || ropeScaling.rope_type || ropeScaling.factor)) {
+		const rType = ropeScaling.type || ropeScaling.rope_type || 'rope_scaling';
+		const rFactor = Number(ropeScaling.factor);
+		parts.push(Number.isFinite(rFactor) && rFactor > 0 ? `${rType} ×${rFactor}` : `${rType}`);
 	}
 
-	// Case 2: Learned positional table (GPT-2 / nano-gpt)
-	if (cfg.uses_rope === false || (posNode && ropeNodes.length === 0)) {
-		const ctxVal = maxCtx || 1024;
-		const dModel = cfg.n_embd || cfg.hidden_size || posNode?.attrs?.embedding_dim || 'd';
-		return {
-			summary: `Max ctx: ${formatCompactContext(ctxVal)} (${ctxVal.toLocaleString()} tok) · Learned pos table Wₚₑ[${ctxVal} × ${dModel}]`,
-			toggleLabel: 'Pos math',
-			detailLines: [
-				`Trained absolute lookup table Wₚₑ[${ctxVal} × ${dModel}] assigns a unique vector to positions 0..${ctxVal - 1}.`,
-				`Hard ceiling at ${ctxVal.toLocaleString()} tokens (no RoPE relative phase formula); graph dims use sample length T=${sampleT}.`,
-			],
-		};
-	}
-
-	// Collect unique RoPE parameterizations from graph nodes and config
-	const defaultHeadDim = Number(cfg.head_dim || 128);
-	const ropeVariants = [];
-	const seenKey = new Set();
-	for (const rn of ropeNodes) {
-		const attrs = rn.attrs || {};
-		const theta = Number(attrs.theta || cfg.rope_theta || 0);
-		if (!theta) continue;
-		const partial = Number(attrs.partial_rotary_factor || cfg.partial_rotary_factor || 1);
-		const hDim = Number(attrs.head_dim || (theta >= 100000 && cfg.global_head_dim ? cfg.global_head_dim : defaultHeadDim));
-		const dRot = Math.max(2, Math.round(hDim * partial));
-		const isWin = Boolean(attrs.window || /window/i.test(String(rn.id || '')));
-		const key = `${theta}:${dRot}:${isWin}`;
-		if (!seenKey.has(key)) {
-			seenKey.add(key);
-			ropeVariants.push({
-				theta,
-				partial,
-				headDim: hDim,
-				dRot,
-				window: attrs.window || (isWin ? slidingWin : null),
-				lambda: ropeMaxWavelength(theta, dRot),
-			});
-		}
-	}
-	if (ropeVariants.length === 0 && cfg.uses_rope !== false && cfg.rope_theta) {
-		const theta = Number(cfg.rope_theta);
-		const partial = Number(cfg.partial_rotary_factor || 1);
-		const dRot = Math.max(2, Math.round(defaultHeadDim * partial));
-		ropeVariants.push({ theta, partial, headDim: defaultHeadDim, dRot, window: null, lambda: ropeMaxWavelength(theta, dRot) });
-		if (cfg.rope_theta_global && Number(cfg.rope_theta_global) !== theta) {
-			const gt = Number(cfg.rope_theta_global);
-			const gd = Number(cfg.global_head_dim || defaultHeadDim);
-			const gdRot = Math.max(2, Math.round(gd * partial));
-			ropeVariants.push({ theta: gt, partial, headDim: gd, dRot: gdRot, window: null, lambda: ropeMaxWavelength(gt, gdRot) });
-		}
-	}
-	ropeVariants.sort((a, b) => a.theta - b.theta);
-
-	// Case 3: Hybrid SWA RoPE + Global NoPE (e.g., Amazon Ergo)
-	if (hasNoPE && ropeVariants.length >= 1) {
-		const rv = ropeVariants[0];
-		const ctxText = maxCtx ? `${formatCompactContext(maxCtx)}` : `≥ ${formatCompactContext(rv.lambda)}`;
-		const swaText = slidingWin ? `SWA-${slidingWin} RoPE` : 'Local RoPE';
-		return {
-			summary: `Max ctx: ${ctxText} · ${swaText} (θ=${formatCompactContext(rv.theta)}, λₘₐₓ≈${formatCompactContext(rv.lambda)}) + Global NoPE`,
-			toggleLabel: 'RoPE math',
-			detailLines: [
-				`RoPE slowest wavelength: λₘₐₓ = 2π · θ^((dᵣₒₜ−2)/dᵣₒₜ) = 2π · ${rv.theta.toLocaleString()}^(${rv.dRot - 2}/${rv.dRot}) ≈ ${Math.round(rv.lambda).toLocaleString()} tok (local SWA W=${slidingWin || 'local'}).`,
-				`Global NoPE layers omit rotation so phase wrap never caps the ${maxCtx ? formatCompactContext(maxCtx) : 'long'} global window; rendered tensor dims use T=${sampleT}.`,
-			],
-		};
-	}
-
-	// Case 4: Dual-base RoPE (e.g., Gemma 4, DeepSeek V4.1)
-	if (ropeVariants.length >= 2) {
-		const localRv = ropeVariants[0];
-		const globalRv = ropeVariants[ropeVariants.length - 1];
-		const ctxLabel = maxCtx ? formatCompactContext(maxCtx) : `~${formatCompactContext(globalRv.lambda)} (λₘₐₓ)`;
-		const rotPct = globalRv.partial < 1 ? ` (${Math.round(globalRv.partial * 100)}% · dᵣₒₜ=${globalRv.dRot})` : ` (dᵣₒₜ=${globalRv.dRot})`;
-		return {
-			summary: `Max ctx: ${ctxLabel} · Full θ=${formatCompactContext(globalRv.theta)}${rotPct} → λₘₐₓ≈${formatCompactContext(globalRv.lambda)} · Local θ=${formatCompactContext(localRv.theta)}`,
-			toggleLabel: 'RoPE math',
-			detailLines: [
-				`Global base: λₘₐₓ = 2π · ${globalRv.theta.toLocaleString()}^(${globalRv.dRot - 2}/${globalRv.dRot}) ≈ ${Math.round(globalRv.lambda).toLocaleString()} tok before lowest-freq pair wraps 2π.`,
-				`Local/SWA base: λₘₐₓ = 2π · ${localRv.theta.toLocaleString()}^(${localRv.dRot - 2}/${localRv.dRot}) ≈ ${Math.round(localRv.lambda).toLocaleString()} tok (W=${localRv.window || slidingWin || 'local'}); graph dims use T=${sampleT}.`,
-			],
-		};
-	}
-
-	// Case 5: Single-base RoPE (standard HF models, llama.cpp bridge, YaRN/linear scaling)
-	if (ropeVariants.length === 1) {
-		const rv = ropeVariants[0];
-		const factor = ropeScaling && Number(ropeScaling.factor) > 1 ? Number(ropeScaling.factor) : 1;
-		const effLambda = rv.lambda * factor;
-		const ctxLabel = maxCtx ? formatCompactContext(maxCtx) : `~${formatCompactContext(effLambda)} (λₘₐₓ)`;
-		const scaleStr = factor > 1 ? ` · ${ropeScaling.type || 'scaled'} ×${factor}` : '';
-		const rotStr = rv.partial < 1 ? ` · ${Math.round(rv.partial * 100)}% rot (dᵣₒₜ=${rv.dRot})` : ` (dᵣₒₜ=${rv.dRot})`;
-		const baseCtxNote = ropeScaling?.original_max_position_embeddings
-			? `Scaled context: ${ropeScaling.original_max_position_embeddings.toLocaleString()} × ${factor} (${ropeScaling.type || 'scaling'}) → ${maxCtx ? maxCtx.toLocaleString() : Math.round(effLambda).toLocaleString()} tok.`
-			: `Configured ceiling: ${maxCtx ? `${maxCtx.toLocaleString()} tokens` : 'unbounded by fixed table'}; rendered graph dims use sample T=${sampleT}.`;
-		return {
-			summary: `Max ctx: ${ctxLabel} · RoPE θ=${formatCompactContext(rv.theta)}${rotStr}, λₘₐₓ≈${formatCompactContext(rv.lambda)}${scaleStr}`,
-			toggleLabel: 'RoPE math',
-			detailLines: [
-				`RoPE max period: λₘₐₓ = 2π · θ^((dᵣₒₜ−2)/dᵣₒₜ) = 2π · ${rv.theta.toLocaleString()}^(${rv.dRot - 2}/${rv.dRot}) ≈ ${Math.round(rv.lambda).toLocaleString()} tok${factor > 1 ? ` (×${factor} → ≈${Math.round(effLambda).toLocaleString()})` : ''}.`,
-				baseCtxNote,
-			],
-		};
-	}
-
-	// Case 6: Config context length known without explicit RoPE attrs (hybrid/linear/frontier presets)
-	if (maxCtx) {
-		let mechanism = 'RoPE base scaling';
-		if (/DeltaNet|KDA/i.test(archText)) mechanism = 'Linear DeltaNet/KDA + Full Attention';
-		else if (/MSA2|Sparse/i.test(archText)) mechanism = 'Sparse Top-k Index + MFlashKV';
-		else if (slidingWin) mechanism = `SWA-${slidingWin} + Global GQA`;
-		return {
-			summary: `Max ctx: ${formatCompactContext(maxCtx)} (${maxCtx.toLocaleString()} tok) · ${mechanism}`,
-			toggleLabel: 'Context math',
-			detailLines: [
-				`Configured max_position_embeddings = ${maxCtx.toLocaleString()} tokens (${mechanism}).`,
-				`Long context keeps RoPE slowest period λₘₐₓ = 2π·θ^((dᵣₒₜ−2)/dᵣₒₜ) ≥ max_ctx or uses linear/sparse KV compression; rendered graph dims use T=${sampleT}.`,
-			],
-		};
-	}
-
-	return null;
+	return parts.join(' · ');
 }
 
 function mountHeaderOverlays() {
@@ -2852,7 +2746,7 @@ function syncModalityControls() {
 	}
 }
 
-function updateModelCard(title, lines, ctxInfo = null) {
+function updateModelCard(title, lines, ctxSummary = '') {
 	if (!modelCard) return;
 	const titleEl = modelCard.querySelector('.llm-model-title');
 	const statsEl = modelCard.querySelector('.llm-model-stats');
@@ -2865,22 +2759,13 @@ function updateModelCard(title, lines, ctxInfo = null) {
 			statsEl.append(span);
 		}
 	}
-	if (modelCtxWrap && modelCtxSummary && modelCtxToggle && modelCtxDetail) {
-		if (ctxInfo && ctxInfo.summary) {
+	if (modelCtxWrap && modelCtxSummary) {
+		if (ctxSummary) {
 			modelCtxWrap.hidden = false;
-			modelCtxSummary.textContent = ctxInfo.summary;
-			modelCtxToggle.textContent = ctxInfo.toggleLabel || 'RoPE math';
-			modelCtxToggle.setAttribute('aria-expanded', 'false');
-			modelCtxDetail.hidden = true;
-			modelCtxDetail.replaceChildren();
-			for (const dLine of ctxInfo.detailLines || []) {
-				const p = document.createElement('div');
-				p.textContent = dLine;
-				modelCtxDetail.append(p);
-			}
-			modelCtxToggle.hidden = !(ctxInfo.detailLines && ctxInfo.detailLines.length);
+			modelCtxSummary.textContent = ctxSummary;
 		} else {
 			modelCtxWrap.hidden = true;
+			modelCtxSummary.textContent = '';
 		}
 	}
 	if (!modelCardHidden) showModelCard();
@@ -4367,14 +4252,6 @@ modelCardToggleButton?.addEventListener('click', () => {
 	modelCardHidden = false;
 	mountHeaderOverlays();
 	if (!hasInteracted) configureCamera();
-});
-
-modelCtxToggle?.addEventListener('click', (e) => {
-	e.stopPropagation();
-	if (!modelCtxDetail) return;
-	const nextOpen = modelCtxDetail.hidden;
-	modelCtxDetail.hidden = !nextOpen;
-	modelCtxToggle.setAttribute('aria-expanded', String(nextOpen));
 });
 
 modVisionBtn?.addEventListener('click', () => {

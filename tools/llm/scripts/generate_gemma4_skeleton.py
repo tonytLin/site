@@ -511,6 +511,7 @@ def main():
                 "intermediate_size": INTERMEDIATE,
                 "shared_kv_intermediate_size": SHARED_INTERMEDIATE,
                 "vocab_size": VOCAB,
+                "max_position_embeddings": 131072,
                 "sliding_window": SLIDING_WINDOW,
                 "num_kv_shared_layers": 20,
                 "hidden_size_per_layer_input": PLE_DIM,

@@ -1083,7 +1083,8 @@ def _build_encoder_only_skeleton(
     hidden_size = num_heads * head_dim
     intermediate_size = int(_pick(raw_config, "intermediate_size", "hidden_dim", default=hidden_size * 4)[0] or (hidden_size * 4))
     vocab_size = int(_pick(raw_config, "vocab_size", default=30522)[0] or 30522)
-    max_pos = int(_pick(raw_config, "max_position_embeddings", default=512)[0] or 512)
+    raw_enc_max_pos, _ = _pick(raw_config, "max_position_embeddings", "n_positions")
+    max_pos = int(raw_enc_max_pos or 512)
     norm_eps = float(_pick(raw_config, "layer_norm_eps", "layer_norm_epsilon", default=1e-12)[0] or 1e-12)
     act_op, act_label = _detect_activation(raw_config.get("hidden_act") or raw_config.get("activation") or "gelu")
 
@@ -1187,6 +1188,7 @@ def _build_encoder_only_skeleton(
                 "num_attention_heads": num_heads,
                 "intermediate_size": intermediate_size,
                 "vocab_size": vocab_size,
+                **({"max_position_embeddings": int(raw_enc_max_pos)} if raw_enc_max_pos else {}),
             },
             "layer_mode": "representative",
             "layer_labels": {"0": "Encoder block"},
@@ -1465,6 +1467,11 @@ def _build_encoder_decoder_skeleton(
                 "num_attention_heads": dec_heads,
                 "intermediate_size": ffn_dim,
                 "vocab_size": vocab_size,
+                **{
+                    k: int(raw_config[k])
+                    for k in ("max_position_embeddings", "max_source_positions", "max_target_positions", "n_positions")
+                    if isinstance(raw_config.get(k), (int, float)) and int(raw_config[k]) > 0
+                },
                 **({"num_mel_bins": mel_bins} if is_whisper else {}),
             },
             "layer_mode": "representative",
@@ -1621,8 +1628,28 @@ def build_skeleton_from_hf_data(
             rope_theta_raw = rp["rope_theta"]
     rope_theta = float(rope_theta_raw or 10000.0)
     uses_rope = not any(k in model_type for k in ("gpt2", "opt", "bloom"))
-    block_size, _ = _pick(cfg, "max_position_embeddings", "n_positions", "n_ctx", default=2048)
-    block_size = int(block_size or 2048)
+    raw_max_pos, _ = _pick(
+        cfg,
+        "max_position_embeddings",
+        "n_positions",
+        "max_sequence_length",
+        "max_seq_len",
+        "seq_length",
+        "n_ctx",
+        "block_size",
+    )
+    if raw_max_pos is None and cfg is not raw_config:
+        raw_max_pos, _ = _pick(
+            raw_config,
+            "max_position_embeddings",
+            "n_positions",
+            "max_sequence_length",
+            "max_seq_len",
+            "seq_length",
+            "n_ctx",
+            "block_size",
+        )
+    block_size = int(raw_max_pos or 2048)
 
     sliding_window_raw, k_sw = _pick(cfg, "sliding_window", "local_attention_window")
     sliding_window = int(sliding_window_raw) if isinstance(sliding_window_raw, (int, float)) and sliding_window_raw > 0 else None
@@ -2346,8 +2373,8 @@ def build_skeleton_from_hf_data(
         model_cfg["global_attention_every_n_layers"] = global_every_n
     if global_nope:
         model_cfg["global_nope"] = True
-    if block_size:
-        model_cfg["max_position_embeddings"] = int(block_size)
+    if raw_max_pos:
+        model_cfg["max_position_embeddings"] = int(raw_max_pos)
     model_cfg["uses_rope"] = bool(uses_rope)
     if uses_rope:
         model_cfg["rope_theta"] = float(rope_theta)

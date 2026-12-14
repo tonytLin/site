@@ -514,6 +514,7 @@ def main():
                 "num_experts_per_tok": N_ACTIVE,
                 "hidden_size_per_layer_input": 0,
                 "vocab_size": VOCAB,
+                "max_position_embeddings": 1048576,
                 "sliding_window": WINDOW,
                 "num_nextn_predict_layers": 3,
                 "hc_mult": HC,

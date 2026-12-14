@@ -16,6 +16,7 @@
       "intermediate_size": 10240,
       "shared_kv_intermediate_size": 12288,
       "vocab_size": 262144,
+      "max_position_embeddings": 131072,
       "sliding_window": 512,
       "num_kv_shared_layers": 20,
       "hidden_size_per_layer_input": 256,
