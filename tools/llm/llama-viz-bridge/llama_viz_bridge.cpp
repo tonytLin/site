@@ -287,6 +287,10 @@ struct SkeletonNode {
     std::string weight_tensor;
     std::string operation_desc;
     std::string ggml_name;
+    int heads = 0;
+    int head_dim = 0;
+    int groups = 0;
+    int top_k = 0;
 };
 
 struct SkeletonEdge {
@@ -604,6 +608,7 @@ struct LlamaBridge {
     int n_embd = 0;
     int n_head = 0;
     int n_head_kv = 0;
+    int n_ctx_train = 0;
     int vocab_size = 0;
 
     std::mutex exec_mutex;
@@ -932,6 +937,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
     std::unordered_map<std::string, int> sig_to_rep;
     std::vector<int> rep_layers;
     std::map<int, std::string> layer_attn_type;
+    std::map<int, bool> layer_is_moe;
 
     for (int l = 0; l < n_layers; ++l) {
         std::ostringstream sig;
@@ -956,6 +962,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         }
         std::string s = sig.str();
         layer_attn_type[l] = has_ssm ? "ssm" : "full";
+        layer_is_moe[l] = has_moe;
         if (n_layers <= 6) {
             rep_layers.push_back(l);
             layer_to_rep_layer[l] = l;
@@ -969,12 +976,12 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
                 layer_to_rep_layer[l] = found->second;
             }
         }
-        (void)has_moe;
     }
 
     std::unordered_set<int> rep_set(rep_layers.begin(), rep_layers.end());
 
-    // Build clean, validator-compliant nodes, edges, and tensors
+    // Build clean, validator-compliant nodes, edges, and tensors matching
+    // `generate_from_hf.py` and built-in skeleton structural conventions.
     std::vector<SkeletonNode> nodes;
     std::vector<SkeletonEdge> edges;
     std::map<std::string, SkeletonTensor> tensors;
@@ -982,6 +989,13 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
     const int64_t seq_len = 8;
     const int64_t hidden = std::max<int64_t>(n_embd, 64);
     const int64_t v_size = std::max<int64_t>(vocab_size, 32000);
+    const int64_t nh = std::max<int64_t>(n_head, 1);
+    const int64_t nkv = std::max<int64_t>(n_head_kv > 0 ? n_head_kv : nh, 1);
+    const int64_t hd = std::max<int64_t>(hidden / nh, 1);
+    const int64_t max_pos = std::max<int64_t>(n_ctx_train > 0 ? n_ctx_train : cfg.n_ctx, 2048);
+    int64_t detected_ffn_dim = hidden * 4;
+    bool any_moe = false;
+    bool any_ssm = false;
 
     // Input tokens tensor
     tensors["input.tokens"] = { "input.tokens", "Token IDs", { seq_len }, "int32", "input" };
@@ -991,7 +1005,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         SkeletonNode emb;
         emb.id = "embed.lookup";
         emb.op = "embedding_lookup";
-        emb.label = "Token embedding lookup";
+        emb.label = "Token embedding";
         emb.section = "embedding";
         emb.layer = -1;
         emb.inputs = { "input.tokens" };
@@ -1010,8 +1024,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         ggml_to_node_id["inp_embd"] = emb.id;
     }
 
-    // Populate representative layer columns from captured ggml ops (falling back to canonical
-    // transformer/SSM block derived from ggml_cgraph metadata so shapes always pass 4/4 checks)
+    // Populate representative layer columns matching built-in & HF skeleton conventions
     std::string prev_residual_node = "embed.lookup";
     std::string prev_residual_tensor = "embed.out";
 
@@ -1021,26 +1034,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         std::string cur_node = prev_residual_node;
         std::string cur_tensor = prev_residual_tensor;
 
-        // If this is a subsequent representative column, insert an `input` node connected via `residual` edge
-        if (rep_idx > 0) {
-            SkeletonNode inp;
-            inp.id = pfx + ".input";
-            inp.op = "input";
-            inp.label = "Layer " + std::to_string(L + 1) + " input";
-            inp.section = (layer_attn_type[L] == "ssm") ? "ssm" : "attention";
-            inp.layer = L;
-            inp.output = pfx + ".in";
-            inp.operation_desc = "Residual stream from previous layer";
-            nodes.push_back(inp);
-
-            tensors[inp.output] = { inp.output, "Layer Input", { seq_len, hidden }, "f32", "activation" };
-            edges.push_back({ prev_residual_node, inp.id, prev_residual_tensor, "residual" });
-            cur_node = inp.id;
-            cur_tensor = inp.output;
-        }
-
-        // Inspect captured ops for layer L to detect features (MoE, RoPE, SSM, GeGLU/SwiGLU)
-        bool layer_has_moe = false;
+        bool layer_has_moe = layer_is_moe[L];
         bool layer_has_ssm = (layer_attn_type[L] == "ssm");
         int64_t ffn_dim = hidden * 4;
         auto lit = ops_by_layer.find(L);
@@ -1054,11 +1048,31 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
                 }
             }
         }
+        detected_ffn_dim = ffn_dim;
+        if (layer_has_moe) any_moe = true;
+        if (layer_has_ssm) any_ssm = true;
+
+        // Subsequent representative columns begin with an `input` node connected via `residual` edge
+        if (rep_idx > 0) {
+            SkeletonNode inp;
+            inp.id = pfx + ".input_node";
+            inp.op = "input";
+            inp.label = "Layer " + std::to_string(L + 1) + " residual in";
+            inp.section = layer_has_ssm ? "ssm" : "attention";
+            inp.layer = L;
+            inp.output = pfx + ".in";
+            inp.operation_desc = "Residual stream from previous layer";
+            nodes.push_back(inp);
+
+            tensors[inp.output] = { inp.output, "Layer Input", { seq_len, hidden }, "f32", "activation" };
+            edges.push_back({ prev_residual_node, inp.id, prev_residual_tensor, "residual" });
+            cur_node = inp.id;
+            cur_tensor = inp.output;
+        }
 
         auto add_node = [&](SkeletonNode n, const std::vector<int64_t> & out_shape, const std::string & out_label) {
             tensors[n.output] = { n.output, out_label, out_shape, "f32", "activation" };
             for (const auto & in_tid : n.inputs) {
-                // Find producer node
                 for (const auto & cand : nodes) {
                     if (cand.output == in_tid) {
                         edges.push_back({ cand.id, n.id, in_tid, "data" });
@@ -1079,15 +1093,15 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         // Pre-attention / Pre-SSM RMSNorm
         {
             const std::string w = "param.blk." + std::to_string(L) + ".attn_norm.weight";
-            add_param(w, "Pre-Norm Weight", { hidden });
+            add_param(w, "Pre-Attn RMSNorm Weight", { hidden });
             SkeletonNode n;
-            n.id = pfx + ".attn_norm";
+            n.id = pfx + ".pre_attn";
             n.op = "rmsnorm";
-            n.label = "Pre-Attn RMSNorm";
+            n.label = layer_has_ssm ? "Pre-SSM RMSNorm" : "Pre-attn RMSNorm";
             n.section = layer_has_ssm ? "ssm" : "attention";
             n.layer = L;
             n.inputs = { cur_tensor };
-            n.output = pfx + ".attn_norm.out";
+            n.output = pfx + ".pre_attn.out";
             n.weight_tensor = w;
             n.operation_desc = "GGML_OP_RMS_NORM (attn_norm-" + std::to_string(L) + ")";
             n.ggml_name = "attn_norm-" + std::to_string(L);
@@ -1098,18 +1112,17 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         std::string attn_res_tensor;
 
         if (layer_has_ssm) {
-            // SSM block (Mamba-style ggml_ssm_conv + ggml_ssm_scan)
             const std::string w_in = "param.blk." + std::to_string(L) + ".ssm_in.weight";
             add_param(w_in, "SSM In Proj", { hidden, hidden });
             add_node({
-                pfx + ".ssm_in", "linear", "SSM Input Proj", "ssm", L,
-                { pfx + ".attn_norm.out" }, pfx + ".ssm_in.out", w_in,
+                pfx + ".ssm_in", "linear", "SSM in projection", "ssm", L,
+                { pfx + ".pre_attn.out" }, pfx + ".ssm_in.out", w_in,
                 "GGML_OP_MUL_MAT (ssm_in-" + std::to_string(L) + ")",
                 "ssm_in-" + std::to_string(L)
             }, { seq_len, hidden }, "SSM Input");
 
             add_node({
-                pfx + ".ssm_scan", "ssm_scan", "Selective SSM Scan", "ssm", L,
+                pfx + ".ssm_scan", "ssm_scan", "Selective SSM scan", "ssm", L,
                 { pfx + ".ssm_in.out" }, pfx + ".ssm_scan.out", "",
                 "GGML_OP_SSM_SCAN (ssm_scan-" + std::to_string(L) + ")",
                 "ssm_scan-" + std::to_string(L)
@@ -1118,27 +1131,24 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
             const std::string w_out = "param.blk." + std::to_string(L) + ".ssm_out.weight";
             add_param(w_out, "SSM Out Proj", { hidden, hidden });
             add_node({
-                pfx + ".ssm_out", "linear", "SSM Output Proj", "ssm", L,
+                pfx + ".ssm_out", "linear", "SSM out projection", "ssm", L,
                 { pfx + ".ssm_scan.out" }, pfx + ".ssm_out.out", w_out,
                 "GGML_OP_MUL_MAT (ssm_out-" + std::to_string(L) + ")",
                 "ssm_out-" + std::to_string(L)
             }, { seq_len, hidden }, "SSM Out");
 
             add_node({
-                pfx + ".attn_res", "residual_add", "Residual Add", "ssm", L,
+                pfx + ".attn_res_op", "residual_add", "Residual add", "ssm", L,
                 { cur_tensor, pfx + ".ssm_out.out" }, pfx + ".attn_res.out", "",
                 "GGML_OP_ADD (ffn_inp-" + std::to_string(L) + ")",
                 "ffn_inp-" + std::to_string(L)
             }, { seq_len, hidden }, "Post-SSM Residual");
-            attn_res_node = pfx + ".attn_res";
+            attn_res_node = pfx + ".attn_res_op";
             attn_res_tensor = pfx + ".attn_res.out";
         } else {
-            // Attention block mapped directly to llama.cpp tensor names
-            const int64_t nh = std::max<int64_t>(n_head, 1);
-            const int64_t nkv = std::max<int64_t>(n_head_kv > 0 ? n_head_kv : nh, 1);
-            const int64_t hd = std::max<int64_t>(hidden / nh, 1);
             const int64_t q_dim = nh * hd;
             const int64_t kv_dim = nkv * hd;
+            const int gqa_groups = (nkv > 0 && nh >= nkv && (nh % nkv == 0)) ? static_cast<int>(nh / nkv) : 1;
 
             const std::string wq = "param.blk." + std::to_string(L) + ".attn_q.weight";
             const std::string wk = "param.blk." + std::to_string(L) + ".attn_k.weight";
@@ -1150,115 +1160,140 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
             add_param(wo, "O Projection", { hidden, q_dim });
 
             add_node({
-                pfx + ".q_proj", "linear", "Query Projection", "attention", L,
-                { pfx + ".attn_norm.out" }, pfx + ".q.out", wq,
+                pfx + ".q_proj", "linear", "Q projection", "attention", L,
+                { pfx + ".pre_attn.out" }, pfx + ".q.out", wq,
                 "GGML_OP_MUL_MAT (Qcur-" + std::to_string(L) + ")",
                 "Qcur-" + std::to_string(L)
             }, { seq_len, q_dim }, "Q");
 
             add_node({
-                pfx + ".k_proj", "linear", "Key Projection", "attention", L,
-                { pfx + ".attn_norm.out" }, pfx + ".k.out", wk,
+                pfx + ".k_proj", "linear", "K projection", "attention", L,
+                { pfx + ".pre_attn.out" }, pfx + ".k.out", wk,
                 "GGML_OP_MUL_MAT (Kcur-" + std::to_string(L) + ")",
                 "Kcur-" + std::to_string(L)
             }, { seq_len, kv_dim }, "K");
 
             add_node({
-                pfx + ".v_proj", "linear", "Value Projection", "attention", L,
-                { pfx + ".attn_norm.out" }, pfx + ".v.out", wv,
+                pfx + ".v_proj", "linear", "V projection", "attention", L,
+                { pfx + ".pre_attn.out" }, pfx + ".v.out", wv,
                 "GGML_OP_MUL_MAT (Vcur-" + std::to_string(L) + ")",
                 "Vcur-" + std::to_string(L)
             }, { seq_len, kv_dim }, "V");
 
             add_node({
-                pfx + ".q_heads", "reshape_heads", "Split Q Heads", "attention", L,
+                pfx + ".q_reshape", "reshape_heads", "Q heads", "attention", L,
                 { pfx + ".q.out" }, pfx + ".q_h.out", "",
-                "Reshape Q to [H, T, Dh]", ""
+                "Reshape Q to [H, T, Dh]", "",
+                static_cast<int>(nh), static_cast<int>(hd)
             }, { nh, seq_len, hd }, "Q Heads");
 
             add_node({
-                pfx + ".k_heads", "reshape_heads", "Split K Heads", "attention", L,
+                pfx + ".k_reshape", "reshape_heads", "K heads", "attention", L,
                 { pfx + ".k.out" }, pfx + ".k_h.out", "",
-                "Reshape K to [Hkv, T, Dh]", ""
+                "Reshape K to [Hkv, T, Dh]", "",
+                static_cast<int>(nkv), static_cast<int>(hd)
             }, { nkv, seq_len, hd }, "K Heads");
 
             add_node({
-                pfx + ".v_heads", "reshape_heads", "Split V Heads", "attention", L,
+                pfx + ".v_reshape", "reshape_heads", "V heads", "attention", L,
                 { pfx + ".v.out" }, pfx + ".v_h.out", "",
-                "Reshape V to [Hkv, T, Dh]", ""
+                "Reshape V to [Hkv, T, Dh]", "",
+                static_cast<int>(nkv), static_cast<int>(hd)
             }, { nkv, seq_len, hd }, "V Heads");
 
             add_node({
-                pfx + ".q_rope", "rope", "Q RoPE", "attention", L,
+                pfx + ".q_rope_op", "rope", "Q RoPE", "attention", L,
                 { pfx + ".q_h.out" }, pfx + ".q_rope.out", "",
-                "GGML_OP_ROPE (Qcur-" + std::to_string(L) + ")", ""
+                "GGML_OP_ROPE (Qcur-" + std::to_string(L) + ")", "",
+                static_cast<int>(nh), static_cast<int>(hd)
             }, { nh, seq_len, hd }, "Q Rotated");
 
             add_node({
-                pfx + ".k_rope", "rope", "K RoPE", "attention", L,
+                pfx + ".k_rope_op", "rope", "K RoPE", "attention", L,
                 { pfx + ".k_h.out" }, pfx + ".k_rope.out", "",
-                "GGML_OP_ROPE (Kcur-" + std::to_string(L) + ")", ""
+                "GGML_OP_ROPE (Kcur-" + std::to_string(L) + ")", "",
+                static_cast<int>(nkv), static_cast<int>(hd)
             }, { nkv, seq_len, hd }, "K Rotated");
 
             std::string k_for_attn = pfx + ".k_rope.out";
             std::string v_for_attn = pfx + ".v_h.out";
-            if (nkv < nh && (nh % nkv == 0)) {
+            if (gqa_groups > 1) {
                 add_node({
-                    pfx + ".k_repeat", "repeat_kv", "GQA Repeat K", "attention", L,
+                    pfx + ".k_repeat", "repeat_kv", "Repeat K heads", "attention", L,
                     { k_for_attn }, pfx + ".k_rep.out", "",
-                    "Broadcast KV heads to Q heads", ""
+                    "Broadcast KV heads to Q heads", "",
+                    static_cast<int>(nh), 0, gqa_groups
                 }, { nh, seq_len, hd }, "K Broadcast");
                 add_node({
-                    pfx + ".v_repeat", "repeat_kv", "GQA Repeat V", "attention", L,
+                    pfx + ".v_repeat", "repeat_kv", "Repeat V heads", "attention", L,
                     { v_for_attn }, pfx + ".v_rep.out", "",
-                    "Broadcast KV heads to Q heads", ""
+                    "Broadcast KV heads to Q heads", "",
+                    static_cast<int>(nh), 0, gqa_groups
                 }, { nh, seq_len, hd }, "V Broadcast");
                 k_for_attn = pfx + ".k_rep.out";
                 v_for_attn = pfx + ".v_rep.out";
             }
 
             add_node({
-                pfx + ".qk_dot", "qk_dot", "Q · Kᵀ Scores", "attention", L,
+                pfx + ".qk_dot", "qk_dot", "QKᵀ dot products", "attention", L,
                 { pfx + ".q_rope.out", k_for_attn }, pfx + ".qk.out", "",
                 "GGML_OP_MUL_MAT (kq-" + std::to_string(L) + ")",
-                "kq-" + std::to_string(L)
+                "kq-" + std::to_string(L),
+                static_cast<int>(nh)
             }, { nh, seq_len, seq_len }, "Attention Logits");
 
             add_node({
-                pfx + ".softmax", "softmax", "Attention Softmax", "attention", L,
-                { pfx + ".qk.out" }, pfx + ".attn_w.out", "",
+                pfx + ".scale_op", "scale", "Scale 1/√d", "attention", L,
+                { pfx + ".qk.out" }, pfx + ".scale.out", "",
+                "GGML_OP_SCALE (1/sqrt(head_dim))", "",
+                static_cast<int>(nh)
+            }, { nh, seq_len, seq_len }, "Scaled Scores");
+
+            add_node({
+                pfx + ".mask_op", "causal_mask", "Causal mask", "attention", L,
+                { pfx + ".scale.out" }, pfx + ".mask.out", "",
+                "GGML_OP_DIAG_MASK_INF (causal)", "",
+                static_cast<int>(nh)
+            }, { nh, seq_len, seq_len }, "Masked Scores");
+
+            add_node({
+                pfx + ".softmax_op", "softmax", "Attention softmax", "attention", L,
+                { pfx + ".mask.out" }, pfx + ".attn_w.out", "",
                 "GGML_OP_SOFT_MAX (kq_soft_max-" + std::to_string(L) + ")",
-                "kq_soft_max-" + std::to_string(L)
+                "kq_soft_max-" + std::to_string(L),
+                static_cast<int>(nh)
             }, { nh, seq_len, seq_len }, "Attention Weights");
 
             add_node({
-                pfx + ".av", "weighted_values", "A · V Weighted Sum", "attention", L,
+                pfx + ".av_op", "weighted_values", "A · V", "attention", L,
                 { pfx + ".attn_w.out", v_for_attn }, pfx + ".av.out", "",
                 cfg.flash_attn ? "GGML_OP_FLASH_ATTN_EXT" : ("GGML_OP_MUL_MAT (kqv-" + std::to_string(L) + ")"),
-                "kqv-" + std::to_string(L)
+                "kqv-" + std::to_string(L),
+                static_cast<int>(nh)
             }, { nh, seq_len, hd }, "Head Context");
 
             add_node({
-                pfx + ".concat", "concat_heads", "Concat Heads", "attention", L,
+                pfx + ".concat_op", "concat_heads", "Concat heads", "attention", L,
                 { pfx + ".av.out" }, pfx + ".concat.out", "",
-                "Merge attention heads", ""
+                "Merge attention heads", "",
+                static_cast<int>(nh), static_cast<int>(hd)
             }, { seq_len, q_dim }, "Merged Heads");
 
             add_node({
-                pfx + ".o_proj", "linear", "Output Projection", "attention", L,
+                pfx + ".o_proj", "linear", "Attn output", "attention", L,
                 { pfx + ".concat.out" }, pfx + ".o_proj.out", wo,
                 "GGML_OP_MUL_MAT (kqv_out-" + std::to_string(L) + ")",
                 "kqv_out-" + std::to_string(L)
             }, { seq_len, hidden }, "Attn Out");
 
             add_node({
-                pfx + ".attn_res", "residual_add", "Attn Residual Add", "attention", L,
+                pfx + ".attn_res_op", "residual_add", "Residual add", "attention", L,
                 { cur_tensor, pfx + ".o_proj.out" }, pfx + ".attn_res.out", "",
                 "GGML_OP_ADD (ffn_inp-" + std::to_string(L) + ")",
                 "ffn_inp-" + std::to_string(L)
             }, { seq_len, hidden }, "Post-Attn Residual");
 
-            attn_res_node = pfx + ".attn_res";
+            attn_res_node = pfx + ".attn_res_op";
             attn_res_tensor = pfx + ".attn_res.out";
         }
 
@@ -1266,8 +1301,8 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         const std::string w_ffn_norm = "param.blk." + std::to_string(L) + ".ffn_norm.weight";
         add_param(w_ffn_norm, "Pre-FFN Norm Weight", { hidden });
         add_node({
-            pfx + ".ffn_norm", "rmsnorm", "Pre-FFN RMSNorm", "mlp", L,
-            { attn_res_tensor }, pfx + ".ffn_norm.out", w_ffn_norm,
+            pfx + ".pre_ffn", "rmsnorm", "Pre-FFN RMSNorm", "mlp", L,
+            { attn_res_tensor }, pfx + ".pre_ffn.out", w_ffn_norm,
             "GGML_OP_RMS_NORM (ffn_norm-" + std::to_string(L) + ")",
             "ffn_norm-" + std::to_string(L)
         }, { seq_len, hidden }, "FFN Norm Out");
@@ -1279,22 +1314,23 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
             const std::string w_r = "param.blk." + std::to_string(L) + ".ffn_gate_inp.weight";
             add_param(w_r, "MoE Router Gate", { n_exp, hidden });
             add_node({
-                pfx + ".moe_router", "linear", "MoE Router", "mlp", L,
-                { pfx + ".ffn_norm.out" }, pfx + ".moe_logits.out", w_r,
+                pfx + ".moe_router", "linear", "MoE router", "mlp", L,
+                { pfx + ".pre_ffn.out" }, pfx + ".moe_logits.out", w_r,
                 "GGML_OP_MUL_MAT (ffn_moe_logits-" + std::to_string(L) + ")",
                 "ffn_moe_logits-" + std::to_string(L)
             }, { seq_len, n_exp }, "Router Logits");
 
             add_node({
-                pfx + ".moe_topk", "topk", "Top-K Expert Select", "mlp", L,
+                pfx + ".topk_op", "topk", "Top-K routing", "mlp", L,
                 { pfx + ".moe_logits.out" }, pfx + ".moe_topk.out", "",
                 "GGML_OP_ARGSORT (ffn_moe_topk-" + std::to_string(L) + ")",
-                "ffn_moe_topk-" + std::to_string(L)
+                "ffn_moe_topk-" + std::to_string(L),
+                0, 0, 0, static_cast<int>(k_exp)
             }, { seq_len, k_exp }, "Selected Experts");
 
             add_node({
-                pfx + ".moe_experts", "moe_experts", "MoE Routed Experts", "mlp", L,
-                { pfx + ".ffn_norm.out", pfx + ".moe_topk.out" }, pfx + ".moe.out", "",
+                pfx + ".experts_op", "moe_experts", "MoE experts", "mlp", L,
+                { pfx + ".pre_ffn.out", pfx + ".moe_topk.out" }, pfx + ".moe.out", "",
                 "GGML_OP_MUL_MAT_ID (ffn_moe_out-" + std::to_string(L) + ")",
                 "ffn_moe_out-" + std::to_string(L)
             }, { seq_len, hidden }, "MoE Output");
@@ -1308,35 +1344,35 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
             add_param(wd, "FFN Down Weight", { hidden, ffn_dim });
 
             add_node({
-                pfx + ".ffn_gate", "linear", "FFN Gate Proj", "mlp", L,
-                { pfx + ".ffn_norm.out" }, pfx + ".ffn_gate.out", wg,
+                pfx + ".gate_proj", "linear", "Gate projection", "mlp", L,
+                { pfx + ".pre_ffn.out" }, pfx + ".ffn_gate.out", wg,
                 "GGML_OP_MUL_MAT (ffn_gate-" + std::to_string(L) + ")",
                 "ffn_gate-" + std::to_string(L)
             }, { seq_len, ffn_dim }, "FFN Gate");
 
             add_node({
-                pfx + ".ffn_up", "linear", "FFN Up Proj", "mlp", L,
-                { pfx + ".ffn_norm.out" }, pfx + ".ffn_up.out", wu,
+                pfx + ".up_proj", "linear", "Up projection", "mlp", L,
+                { pfx + ".pre_ffn.out" }, pfx + ".ffn_up.out", wu,
                 "GGML_OP_MUL_MAT (ffn_up-" + std::to_string(L) + ")",
                 "ffn_up-" + std::to_string(L)
             }, { seq_len, ffn_dim }, "FFN Up");
 
             add_node({
-                pfx + ".ffn_silu", "silu", "SiLU Activation", "mlp", L,
+                pfx + ".silu_op", "silu", "SiLU", "mlp", L,
                 { pfx + ".ffn_gate.out" }, pfx + ".ffn_act.out", "",
                 "GGML_OP_UNARY_SILU (ffn_silu-" + std::to_string(L) + ")",
                 "ffn_silu-" + std::to_string(L)
             }, { seq_len, ffn_dim }, "FFN Activated");
 
             add_node({
-                pfx + ".ffn_mul", "multiply", "Gated Multiply", "mlp", L,
+                pfx + ".mul_op", "multiply", "Gate × Up", "mlp", L,
                 { pfx + ".ffn_act.out", pfx + ".ffn_up.out" }, pfx + ".ffn_mul.out", "",
                 "GGML_OP_MUL (ffn_par-" + std::to_string(L) + ")",
                 "ffn_par-" + std::to_string(L)
             }, { seq_len, ffn_dim }, "FFN Gated");
 
             add_node({
-                pfx + ".ffn_down", "linear", "FFN Down Proj", "mlp", L,
+                pfx + ".down_proj", "linear", "Down projection", "mlp", L,
                 { pfx + ".ffn_mul.out" }, pfx + ".ffn_down.out", wd,
                 "GGML_OP_MUL_MAT (ffn_out-" + std::to_string(L) + ")",
                 "ffn_out-" + std::to_string(L)
@@ -1345,33 +1381,33 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         }
 
         add_node({
-            pfx + ".ffn_res", "residual_add", "Layer Output Add", "mlp", L,
+            pfx + ".ffn_res_op", "residual_add", "Residual add", "mlp", L,
             { attn_res_tensor, ffn_out_tensor }, pfx + ".l_out", "",
             "GGML_OP_ADD (l_out-" + std::to_string(L) + ")",
             "l_out-" + std::to_string(L)
         }, { seq_len, hidden }, "Layer Output");
 
-        prev_residual_node = pfx + ".ffn_res";
+        prev_residual_node = pfx + ".ffn_res_op";
         prev_residual_tensor = pfx + ".l_out";
 
         // Map all non-representative layers with the same rep to these node IDs
         for (const auto & kv : layer_to_rep_layer) {
             if (kv.second == L && kv.first != L) {
                 const std::string sfx = "-" + std::to_string(kv.first);
-                ggml_to_node_id["attn_norm" + sfx] = pfx + ".attn_norm";
+                ggml_to_node_id["attn_norm" + sfx] = pfx + ".pre_attn";
                 ggml_to_node_id["Qcur" + sfx] = pfx + ".q_proj";
                 ggml_to_node_id["Kcur" + sfx] = pfx + ".k_proj";
                 ggml_to_node_id["Vcur" + sfx] = pfx + ".v_proj";
                 ggml_to_node_id["kq" + sfx] = pfx + ".qk_dot";
-                ggml_to_node_id["kq_soft_max" + sfx] = pfx + ".softmax";
-                ggml_to_node_id["kqv" + sfx] = pfx + ".av";
+                ggml_to_node_id["kq_soft_max" + sfx] = pfx + ".softmax_op";
+                ggml_to_node_id["kqv" + sfx] = pfx + ".av_op";
                 ggml_to_node_id["kqv_out" + sfx] = pfx + ".o_proj";
-                ggml_to_node_id["ffn_inp" + sfx] = pfx + ".attn_res";
-                ggml_to_node_id["ffn_norm" + sfx] = pfx + ".ffn_norm";
-                ggml_to_node_id["ffn_moe_topk" + sfx] = pfx + ".moe_topk";
-                ggml_to_node_id["ffn_moe_out" + sfx] = pfx + ".moe_experts";
-                ggml_to_node_id["ffn_out" + sfx] = layer_has_moe ? (pfx + ".moe_experts") : (pfx + ".ffn_down");
-                ggml_to_node_id["l_out" + sfx] = pfx + ".ffn_res";
+                ggml_to_node_id["ffn_inp" + sfx] = pfx + ".attn_res_op";
+                ggml_to_node_id["ffn_norm" + sfx] = pfx + ".pre_ffn";
+                ggml_to_node_id["ffn_moe_topk" + sfx] = pfx + ".topk_op";
+                ggml_to_node_id["ffn_moe_out" + sfx] = pfx + ".experts_op";
+                ggml_to_node_id["ffn_out" + sfx] = layer_has_moe ? (pfx + ".experts_op") : (pfx + ".down_proj");
+                ggml_to_node_id["l_out" + sfx] = pfx + ".ffn_res_op";
             }
         }
     }
@@ -1400,7 +1436,7 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         SkeletonNode lm;
         lm.id = "final.lm_head";
         lm.op = "linear";
-        lm.label = "LM Head Logits";
+        lm.label = "LM head";
         lm.section = "output";
         lm.layer = -1;
         lm.inputs = { "final.norm.out" };
@@ -1411,6 +1447,14 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         edges.push_back({ fn.id, lm.id, "final.norm.out", "data" });
         ggml_to_node_id["result_output"] = lm.id;
     }
+
+    // Build consistent `card_lines` and `layer_map_title` matching built-in & HF skeletons
+    std::string line1 = std::to_string(n_layers) + " layers · " + std::to_string(nh) + " Q / " +
+                        std::to_string(nkv) + " KV heads (dim " + std::to_string(hd) + ")";
+    std::string line2 = "hidden " + std::to_string(hidden) + " · " +
+                        (any_moe ? "MoE routed FFN" : (any_ssm ? "Selective SSM" : ("FFN " + std::to_string(detected_ffn_dim)))) +
+                        " · vocab " + std::to_string(v_size);
+    std::string line3 = "context " + std::to_string(max_pos) + " · live ggml_cgraph instrumentation";
 
     // Serialize normalized llm-dataflow-skeleton JSON
     std::ostringstream oss;
@@ -1424,33 +1468,46 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         << "\"architecture\":" << json_str(architecture) << ","
         << "\"source\":\"ggml_cgraph\","
         << "\"layer_mode\":" << json_str(n_layers <= 6 ? "full" : "representative") << ","
+        << "\"layer_map_title\":" << json_str(std::to_string(n_layers) + "-layer forward order") << ","
+        << "\"card_lines\":[" << json_str(line1) << "," << json_str(line2) << "," << json_str(line3) << "],"
         << "\"config\":{"
         << "\"model_type\":" << json_str(architecture) << ","
         << "\"hidden_size\":" << hidden << ","
+        << "\"intermediate_size\":" << detected_ffn_dim << ","
         << "\"num_hidden_layers\":" << n_layers << ","
-        << "\"num_attention_heads\":" << std::max(n_head, 1) << ","
-        << "\"num_key_value_heads\":" << std::max(n_head_kv > 0 ? n_head_kv : n_head, 1) << ","
+        << "\"num_attention_heads\":" << nh << ","
+        << "\"num_key_value_heads\":" << nkv << ","
+        << "\"head_dim\":" << hd << ","
+        << "\"max_position_embeddings\":" << max_pos << ","
         << "\"vocab_size\":" << v_size
         << "},\"layer_labels\":{";
 
     for (size_t i = 0; i < rep_layers.size(); ++i) {
         if (i > 0) oss << ",";
         int L = rep_layers[i];
-        oss << json_str(std::to_string(L)) << ":"
-            << json_str("L" + std::to_string(L + 1) + (layer_attn_type[L] == "ssm" ? " · SSM" : " · Attention"));
+        std::string lbl = "L" + std::to_string(L + 1) +
+            (layer_is_moe[L] ? " · MoE" : " · Dense") +
+            "\n" + (layer_attn_type[L] == "ssm" ? "Mamba SSM" : "Full Attention");
+        oss << json_str(std::to_string(L)) << ":" << json_str(lbl);
     }
     oss << "},\"layer_details\":{";
     for (size_t i = 0; i < rep_layers.size(); ++i) {
         if (i > 0) oss << ",";
         int L = rep_layers[i];
-        oss << json_str(std::to_string(L)) << ":{\"attention\":" << json_str(layer_attn_type[L]) << ",\"kv\":\"none\"}";
+        oss << json_str(std::to_string(L))
+            << ":{\"attention\":" << json_str(layer_attn_type[L])
+            << ",\"kv\":\"none\""
+            << ",\"dense\":" << (!layer_is_moe[L] ? "true" : "false")
+            << ",\"engram\":false}";
     }
     oss << "},\"layer_schedule\":[";
     for (int l = 0; l < n_layers; ++l) {
         if (l > 0) oss << ",";
         oss << "{\"layer\":" << l
             << ",\"attention\":" << json_str(layer_attn_type[l])
-            << ",\"kv\":\"none\"}";
+            << ",\"kv\":\"none\""
+            << ",\"dense\":" << (!layer_is_moe[l] ? "true" : "false")
+            << ",\"engram\":false}";
     }
     oss << "]},\"input\":{\"tokens\":[0,0,0,0,0,0,0,0],\"sequence_length\":" << seq_len
         << ",\"batch_size\":1},\"graph\":{\"nodes\":[";
@@ -1470,12 +1527,32 @@ void LlamaBridge::build_skeleton_from_captured_ops() {
         }
         oss << "],\"output\":" << json_str(n.output) << ",\"attrs\":{";
         bool has_attr = false;
-        if (!n.weight_tensor.empty()) {
-            oss << "\"weight\":" << json_str(n.weight_tensor);
+        auto comma = [&]() {
+            if (has_attr) oss << ",";
             has_attr = true;
+        };
+        if (!n.weight_tensor.empty()) {
+            comma();
+            oss << "\"weight\":" << json_str(n.weight_tensor);
+        }
+        if (n.heads > 0) {
+            comma();
+            oss << "\"heads\":" << n.heads;
+        }
+        if (n.head_dim > 0) {
+            comma();
+            oss << "\"head_dim\":" << n.head_dim;
+        }
+        if (n.groups > 0) {
+            comma();
+            oss << "\"groups\":" << n.groups;
+        }
+        if (n.top_k > 0) {
+            comma();
+            oss << "\"top_k\":" << n.top_k;
         }
         if (!n.operation_desc.empty()) {
-            if (has_attr) oss << ",";
+            comma();
             oss << "\"operation\":" << json_str(n.operation_desc);
         }
         oss << "}}";
@@ -2084,6 +2161,7 @@ int main(int argc, char ** argv) {
     bridge.n_embd = llama_model_n_embd(model);
     bridge.n_head = llama_model_n_head(model);
     bridge.n_head_kv = llama_model_n_head_kv(model);
+    bridge.n_ctx_train = llama_model_n_ctx_train(model);
     bridge.vocab_size = llama_vocab_n_tokens(bridge.vocab);
 
     char meta_buf[256] = {};

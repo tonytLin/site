@@ -18,7 +18,7 @@ export function parseHfUrl(raw) {
 		throw new Error('Enter a Hugging Face model URL or repo ID (e.g. meta-llama/Llama-3.1-8B).');
 	}
 	let revision = 'main';
-	const fullMatch = /^https?:\/\/(?:www\.)?huggingface\.co\/([^/]+\/[^/]+)(?:\/(?:tree|blob|resolve)\/([^/]+))?/i.exec(text);
+	const fullMatch = /^(?:https?:\/\/)?(?:www\.)?(?:huggingface\.co|hf\.co)\/([^/]+\/[^/]+)(?:\/(?:tree|blob|resolve|raw)\/([^/]+))?/i.exec(text);
 	if (fullMatch) {
 		if (fullMatch[2]) revision = fullMatch[2];
 		return { repoId: fullMatch[1], revision };
@@ -28,6 +28,16 @@ export function parseHfUrl(raw) {
 		return { repoId: repoMatch[1], revision };
 	}
 	throw new Error('Unrecognized Hugging Face URL. Use https://huggingface.co/<org>/<model> or <org>/<model>.');
+}
+
+function formatPyodideError(err) {
+	const raw = String((err && err.message) || err || 'Python generator error');
+	const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const m = /^(?:ValueError|KeyError|TypeError|RuntimeError):\s*(.+)$/.exec(lines[i]);
+		if (m) return m[1];
+	}
+	return lines[lines.length - 1] || raw;
 }
 
 async function ensurePyodide(onProgress) {
@@ -115,7 +125,15 @@ export async function generateFromHuggingFace(rawInput, onProgress, options = {}
 		}
 		throw new Error(`Failed to fetch config.json from Hugging Face (HTTP ${configRes.status}).`);
 	}
-	const rawConfig = await configRes.json();
+	let rawConfig;
+	try {
+		rawConfig = await configRes.json();
+	} catch {
+		throw new Error(`Received invalid JSON for ${repoId}/config.json.`);
+	}
+	if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+		throw new Error(`Expected a JSON object in ${repoId}/config.json.`);
+	}
 	filesRead.push('config.json');
 
 	onProgress?.({
@@ -175,7 +193,9 @@ export async function generateFromHuggingFace(rawInput, onProgress, options = {}
 	pyodide.globals.set('_hf_weight_keys_json', weightKeys ? JSON.stringify(weightKeys) : '');
 	pyodide.globals.set('_hf_weight_shapes_json', weightShapes ? JSON.stringify(weightShapes) : '');
 
-	const resultJson = await pyodide.runPythonAsync(`
+	let resultJson;
+	try {
+		resultJson = await pyodide.runPythonAsync(`
 import json
 import generate_from_hf
 
@@ -193,6 +213,9 @@ _out = generate_from_hf.build_skeleton_from_hf_data(
 )
 json.dumps(_out)
 `);
+	} catch (err) {
+		throw new Error(formatPyodideError(err));
+	}
 
 	const result = JSON.parse(resultJson);
 	return {

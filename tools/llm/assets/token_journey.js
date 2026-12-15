@@ -2,7 +2,7 @@
  *
  * Exports:
  *   - renderTokenJourney(container, skeleton, options)
- *   - highlightJourneyNode(container, nodeId)
+ *   - highlightJourneyNode(container, activeNodeIds, waitingNodeIds = [])
  *   - clearJourneyHighlight(container)
  *   - updateJourneyLiveData(container, { tokens, selectedTokenPos, liveNodeStats, logitLensByLayer })
  */
@@ -64,6 +64,13 @@ function formatFloat(n, digits = 2) {
 	return n.toFixed(digits);
 }
 
+function formatPercent(prob) {
+	const p = typeof prob === 'number' && Number.isFinite(prob) ? prob * 100 : 0;
+	if (p >= 10 || p === 0) return `${Math.round(p)}%`;
+	if (p >= 1) return `${p.toFixed(1)}%`;
+	return `${p.toFixed(2)}%`;
+}
+
 function formatTokenDisplay(text) {
 	const raw = String(text ?? '');
 	if (raw === '') return '∅';
@@ -110,16 +117,43 @@ function getAllNumericLayerKeys(logitLensByLayer) {
 	const keys = [];
 	if (logitLensByLayer instanceof Map) {
 		for (const k of logitLensByLayer.keys()) {
+			if (typeof k === 'string' && !/^-?\d+$/.test(k)) continue;
 			const n = Number(k);
 			if (Number.isFinite(n)) keys.push(n);
 		}
 	} else if (typeof logitLensByLayer === 'object') {
 		for (const k of Object.keys(logitLensByLayer)) {
+			if (!/^-?\d+$/.test(k)) continue;
 			const n = Number(k);
 			if (Number.isFinite(n)) keys.push(n);
 		}
 	}
 	return keys.sort((a, b) => a - b);
+}
+
+function normalizeIdList(input) {
+	if (!input) return [];
+	if (typeof input === 'string') return input ? [input] : [];
+	if (input instanceof Set || Array.isArray(input)) {
+		const out = [];
+		const seen = new Set();
+		for (const item of input) {
+			if (typeof item === 'string' && item && !seen.has(item)) {
+				seen.add(item);
+				out.push(item);
+			}
+		}
+		return out;
+	}
+	return [];
+}
+
+function normalizePrediction(pred) {
+	if (!pred || typeof pred !== 'object') return { token: '', prob: 0 };
+	const token = String(pred.token ?? pred.content ?? pred.text ?? '');
+	const rawProb = pred.prob ?? pred.probability ?? 0;
+	const prob = typeof rawProb === 'number' && Number.isFinite(rawProb) ? rawProb : 0;
+	return { token, prob };
 }
 
 /* --- Token Synthesis & Normalization ------------------------------- */
@@ -217,7 +251,7 @@ function findTokenByPos(tokens, pos) {
 	return tokens[clamped] || tokens[0];
 }
 
-/* --- Topological Sort & Stage Grouping ----------------------------- */
+/* --- Topological Sort, Stage Grouping & Parallel Branch Detection --- */
 
 function nodePhaseRank(node) {
 	const layer = Number.isFinite(Number(node.layer)) ? Number(node.layer) : -1;
@@ -258,7 +292,6 @@ function topologicalOrderNodes(skeleton) {
 
 	for (const e of edges) {
 		if (!e || !byId.has(e.from) || !byId.has(e.to) || e.from === e.to) continue;
-		// Only respect forward dependencies in topological order.
 		outgoing.get(e.from).push(e.to);
 		inDegree.set(e.to, inDegree.get(e.to) + 1);
 	}
@@ -288,7 +321,6 @@ function topologicalOrderNodes(skeleton) {
 			const nextDeg = inDegree.get(nextId) - 1;
 			inDegree.set(nextId, nextDeg);
 			if (nextDeg === 0) {
-				// Insert keeping ready sorted by (phase, origIdx)
 				let pos = ready.length;
 				for (let i = 0; i < ready.length; i += 1) {
 					if (compareIds(nextId, ready[i]) < 0) {
@@ -301,7 +333,6 @@ function topologicalOrderNodes(skeleton) {
 		}
 	}
 
-	// Fallback for any disconnected/cyclic remainder preserving original order
 	if (ordered.length < nodes.length) {
 		for (const n of nodes) {
 			if (!visited.has(n.id)) ordered.push(n);
@@ -317,13 +348,229 @@ function cleanLayerLabel(rawLabel, layerIdx) {
 		.map((s) => s.trim())
 		.filter(Boolean)
 		.join(' · ');
-	// Strip leading "L1 · " or "Layer 1 · " so we don't duplicate Layer N
 	const stripped = joined.replace(new RegExp(`^(?:L|Layer\\s*)${layerIdx + 1}\\s*[·:\\-–]?\\s*`, 'i'), '').trim();
 	return stripped || joined;
 }
 
+function computeStageWaves(stageNodes, allEdges) {
+	if (!stageNodes || stageNodes.length <= 1) {
+		return stageNodes && stageNodes.length ? [stageNodes.slice()] : [];
+	}
+
+	const byId = new Map();
+	const idxMap = new Map();
+	const inDeg = new Map();
+	const out = new Map();
+
+	stageNodes.forEach((n, idx) => {
+		byId.set(n.id, n);
+		idxMap.set(n.id, idx);
+		inDeg.set(n.id, 0);
+		out.set(n.id, []);
+	});
+
+	for (const e of allEdges || []) {
+		if (!e || e.from === e.to) continue;
+		if (byId.has(e.from) && byId.has(e.to)) {
+			out.get(e.from).push(e.to);
+			inDeg.set(e.to, inDeg.get(e.to) + 1);
+		}
+	}
+
+	const byOrigIdx = (a, b) => idxMap.get(a) - idxMap.get(b);
+	let frontier = stageNodes.filter((n) => inDeg.get(n.id) === 0).map((n) => n.id).sort(byOrigIdx);
+	const waves = [];
+	const seen = new Set();
+
+	while (frontier.length > 0) {
+		const waveNodes = [];
+		const next = [];
+		for (const id of frontier) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			waveNodes.push(byId.get(id));
+			for (const toId of out.get(id)) {
+				const d = inDeg.get(toId) - 1;
+				inDeg.set(toId, d);
+				if (d === 0) next.push(toId);
+			}
+		}
+		if (waveNodes.length) waves.push(waveNodes);
+		frontier = next.sort(byOrigIdx);
+	}
+
+	if (seen.size < stageNodes.length) {
+		const leftover = stageNodes.filter((n) => !seen.has(n.id));
+		if (leftover.length) waves.push(leftover);
+	}
+	return waves;
+}
+
+function shortBranchTag(node) {
+	const op = String(node.op || '').toLowerCase();
+	const raw = stripLayerPrefix(node.label);
+	const low = `${raw} ${node.id || ''}`.toLowerCase();
+
+	if (op === 'input') return 'Stream';
+	if (op === 'embedding_lookup') return low.includes('pos') ? 'Pos' : 'Token';
+	if (op === 'cache_read') {
+		if (low.includes('k_read') || /\bk\b/.test(low)) return 'Shared K';
+		if (low.includes('v_read') || /\bv\b/.test(low)) return 'Shared V';
+		if (low.includes('index')) return 'Index KV';
+		return 'Shared KV';
+	}
+	if (low.includes('shared_gate')) return 'Shared Gate';
+	if (low.includes('shared_up') || low.includes('shared up')) return 'Shared Up';
+	if (low.includes('shared_down')) return 'Shared Down';
+	if (low.includes('shared')) return 'Shared';
+	if (low.includes('router') || low.includes('moe_gate')) return 'Router';
+	if (low.includes('latent_down')) return 'Latent';
+	if (low.includes('decay')) return 'Decay';
+	if (low.includes('beta')) return 'Beta';
+	if (low.includes('gate_proj') || low.includes('gate projection') || /\bgate\b/.test(low) && op === 'linear') return 'Gate';
+	if (low.includes('up_proj') || low.includes('up projection') || /\bup\b/.test(low) && op === 'linear') return 'Up';
+	if (low.includes('z_slice') || low.includes('z gate')) return 'Z Gate';
+	if (low.includes('xbc')) return 'X/B/C';
+	if (low.includes('dt_slice') || low.includes('Δt')) return 'Δt';
+	if (low.includes('x_slice')) return 'X';
+	if (low.includes('b_slice')) return 'B';
+	if (low.includes('c_slice')) return 'C';
+	if (low.includes('wq_a') || low.includes('q_proj') || low.includes('q_slice') || low.includes('q projection') || low.includes('q slice')) return 'Q';
+	if (low.includes('wkv_c')) return 'Comp KV';
+	if (low.includes('wkv')) return 'KV';
+	if (low.includes('k_proj') || low.includes('k_slice') || low.includes('k_read') || low.includes('k projection') || low.includes('k slice')) return 'K';
+	if (low.includes('v_proj') || low.includes('v_slice') || low.includes('v_read') || low.includes('v projection') || low.includes('v slice')) return 'V';
+	if (low.includes('compressed_read')) return 'Comp KV';
+	if (low.includes('index')) return 'Index';
+	if (op === 'input') return 'Stream';
+	return raw.split(/\s+/).slice(0, 2).join(' ') || op;
+}
+
+function summarizeParallelPaths(waves) {
+	const firstWave = waves[0] || [];
+	const tags = [];
+	const seen = new Set();
+	for (const node of firstWave) {
+		const tag = shortBranchTag(node);
+		if (tag && !seen.has(tag)) {
+			seen.add(tag);
+			tags.push(tag);
+		}
+	}
+	if (tags.length >= 2 && tags.length <= 5) {
+		const joined = tags.join(' · ');
+		if (joined.length <= 34) return joined;
+	}
+	return '';
+}
+
+function findConvergenceTarget(groupWaves, stageNodes, allEdges) {
+	const groupIds = new Set();
+	for (const w of groupWaves) {
+		for (const n of w) groupIds.add(n.id);
+	}
+	if (groupIds.size < 2) return null;
+
+	const stageById = new Map(stageNodes.map((n) => [n.id, n]));
+	const stageIdx = new Map(stageNodes.map((n, i) => [n.id, i]));
+	const outEdges = new Map();
+	const inEdges = new Map();
+
+	for (const e of allEdges || []) {
+		if (!e || e.from === e.to) continue;
+		if (!outEdges.has(e.from)) outEdges.set(e.from, []);
+		outEdges.get(e.from).push(e.to);
+		if (!inEdges.has(e.to)) inEdges.set(e.to, []);
+		inEdges.get(e.to).push(e.from);
+	}
+
+	// Track which initial branch (from first wave) reaches each downstream node in this stage
+	const firstWave = groupWaves[0] || [];
+	const branchRoots = new Map();
+	firstWave.forEach((n, i) => branchRoots.set(n.id, new Set([i])));
+
+	// Propagate branch sets forward through stageNodes in topological order
+	let maxGroupIdx = -1;
+	for (const id of groupIds) {
+		const idx = stageIdx.get(id);
+		if (idx !== undefined && idx > maxGroupIdx) maxGroupIdx = idx;
+	}
+
+	for (const n of stageNodes) {
+		const cur = branchRoots.get(n.id) || new Set();
+		for (const src of inEdges.get(n.id) || []) {
+			const srcSet = branchRoots.get(src);
+			if (srcSet) {
+				for (const b of srcSet) cur.add(b);
+			}
+		}
+		if (cur.size > 0) branchRoots.set(n.id, cur);
+	}
+
+	// First node AFTER the parallel group inside this stage that merges >= 2 distinct branches
+	for (const n of stageNodes) {
+		if (groupIds.has(n.id)) continue;
+		const idx = stageIdx.get(n.id) ?? -1;
+		if (idx <= maxGroupIdx) continue;
+		const branches = branchRoots.get(n.id);
+		if (branches && branches.size >= 2) {
+			return n;
+		}
+	}
+
+	// Fallback: check direct multi-parent outside stage (e.g. modality_merge)
+	const externalHits = new Map();
+	for (const id of groupIds) {
+		for (const toId of outEdges.get(id) || []) {
+			if (groupIds.has(toId) || stageById.has(toId)) continue;
+			externalHits.set(toId, (externalHits.get(toId) || 0) + 1);
+		}
+	}
+	for (const [toId, cnt] of externalHits.entries()) {
+		if (cnt >= 2) return { id: toId, op: '', label: toId, section: '' };
+	}
+	return null;
+}
+
+function buildStageSegments(stageNodes, allEdges) {
+	const waves = computeStageWaves(stageNodes, allEdges);
+	const orderedInStage = waves.flat();
+	const segments = [];
+
+	let i = 0;
+	while (i < waves.length) {
+		if (waves[i].length <= 1) {
+			if (waves[i][0]) segments.push({ type: 'single', node: waves[i][0] });
+			i += 1;
+			continue;
+		}
+
+		// Coalesce consecutive parallel waves (length > 1) into one Parallel Branches group
+		const groupWaves = [];
+		while (i < waves.length && waves[i].length > 1) {
+			groupWaves.push(waves[i]);
+			i += 1;
+		}
+		const maxPaths = Math.max(...groupWaves.map((w) => w.length));
+		const pathSummary = summarizeParallelPaths(groupWaves);
+		const convergeNode = findConvergenceTarget(groupWaves, orderedInStage, allEdges);
+
+		segments.push({
+			type: 'parallel',
+			waves: groupWaves,
+			maxPaths,
+			pathSummary,
+			convergeTitle: convergeNode ? describeStepTitle(convergeNode) : '',
+			convergeNodeId: convergeNode ? convergeNode.id : null,
+		});
+	}
+
+	return { segments, orderedInStage };
+}
+
 function buildStages(skeleton, orderedNodes) {
 	const layerLabels = skeleton?.model?.layer_labels || {};
+	const allEdges = Array.isArray(skeleton?.graph?.edges) ? skeleton.graph.edges : [];
 	const layerSections = new Map();
 	for (const n of orderedNodes) {
 		const layer = Number.isFinite(Number(n.layer)) ? Number(n.layer) : -1;
@@ -331,6 +578,11 @@ function buildStages(skeleton, orderedNodes) {
 		if (!layerSections.has(layer)) layerSections.set(layer, new Set());
 		layerSections.get(layer).add(normalizeSection(n.section));
 	}
+
+	const mergeNode = orderedNodes.find((n) => n.op === 'modality_merge') || null;
+	const hasVision = orderedNodes.some((n) => normalizeSection(n.section) === 'vision' && (Number(n.layer) < 0 || !Number.isFinite(Number(n.layer))));
+	const hasAudio = orderedNodes.some((n) => normalizeSection(n.section) === 'audio' && (Number(n.layer) < 0 || !Number.isFinite(Number(n.layer))));
+	const hasParallelPrefill = Boolean(mergeNode && (hasVision || hasAudio));
 
 	const stageMap = new Map();
 	const stages = [];
@@ -354,8 +606,9 @@ function buildStages(skeleton, orderedNodes) {
 					section: 'vision',
 					layerIndex: -1,
 					baseTitle: 'Vision Encoder',
-					subtitle: 'Image patches → visual tokens',
+					subtitle: hasParallelPrefill ? 'Parallel branch → Modality Merge' : 'Image patches → visual tokens',
 					modalityTag: 'vision',
+					isParallelPrefill: hasParallelPrefill,
 					lensLayer: null,
 				}).nodes.push(node);
 			} else if (sec === 'audio') {
@@ -363,8 +616,9 @@ function buildStages(skeleton, orderedNodes) {
 					section: 'audio',
 					layerIndex: -1,
 					baseTitle: 'Audio Encoder',
-					subtitle: 'Mel spectrogram → audio tokens',
+					subtitle: hasParallelPrefill ? 'Parallel branch → Modality Merge' : 'Mel spectrogram → audio tokens',
 					modalityTag: 'audio',
+					isParallelPrefill: hasParallelPrefill,
 					lensLayer: null,
 				}).nodes.push(node);
 			} else if (sec === 'output') {
@@ -374,6 +628,7 @@ function buildStages(skeleton, orderedNodes) {
 					baseTitle: 'Output Head',
 					subtitle: 'Final norm & next-token logits',
 					modalityTag: null,
+					isParallelPrefill: false,
 					lensLayer: 'final',
 				}).nodes.push(node);
 			} else {
@@ -381,8 +636,9 @@ function buildStages(skeleton, orderedNodes) {
 					section: 'embedding',
 					layerIndex: -1,
 					baseTitle: 'Input & Embedding',
-					subtitle: 'Token ID → dense residual vector',
+					subtitle: hasParallelPrefill ? 'Text embed + Modality Merge sync' : 'Token ID → dense residual vector',
 					modalityTag: null,
+					isParallelPrefill: hasParallelPrefill,
 					lensLayer: null,
 				}).nodes.push(node);
 			}
@@ -401,6 +657,7 @@ function buildStages(skeleton, orderedNodes) {
 				baseTitle: 'MLP / MoE',
 				subtitle: niceLabel ? `Layer ${displayLayerNum} · ${niceLabel}` : `Layer ${displayLayerNum}`,
 				modalityTag: null,
+				isParallelPrefill: false,
 				lensLayer: layer,
 			});
 			st.nodes.push(node);
@@ -411,6 +668,7 @@ function buildStages(skeleton, orderedNodes) {
 				baseTitle: 'SSM / Mixing',
 				subtitle: niceLabel ? `Layer ${displayLayerNum} · ${niceLabel}` : `Layer ${displayLayerNum} · State-Space`,
 				modalityTag: null,
+				isParallelPrefill: false,
 				lensLayer: hasMlpInLayer ? null : layer,
 			});
 			st.nodes.push(node);
@@ -422,13 +680,13 @@ function buildStages(skeleton, orderedNodes) {
 				baseTitle: stageSec === 'encoder' ? 'Encoder Mixing' : 'Attention / Mixing',
 				subtitle: niceLabel ? `Layer ${displayLayerNum} · ${niceLabel}` : `Layer ${displayLayerNum}`,
 				modalityTag: null,
+				isParallelPrefill: false,
 				lensLayer: hasMlpInLayer ? null : layer,
 			});
 			st.nodes.push(node);
 		}
 	}
 
-	// Refine MLP stage titles (Dense MLP vs MoE) and assign sequential stage numbers
 	stages.forEach((stage, idx) => {
 		stage.number = idx + 1;
 		if (stage.section === 'mlp') {
@@ -441,9 +699,21 @@ function buildStages(skeleton, orderedNodes) {
 				stage.baseTitle = 'Linear Attention / Delta';
 			}
 		}
+		const { segments, orderedInStage } = buildStageSegments(stage.nodes, allEdges);
+		stage.nodes = orderedInStage;
+		stage.segments = segments;
+		stage.parallelGroupCount = segments.filter((s) => s.type === 'parallel').length;
 	});
 
-	return stages;
+	return {
+		stages,
+		hasParallelPrefill,
+		prefillBranches: [
+			...(hasVision ? ['Vision'] : []),
+			...(hasAudio ? ['Audio'] : []),
+			'Text',
+		],
+	};
 }
 
 /* --- Shape Formatting ---------------------------------------------- */
@@ -472,7 +742,6 @@ function formatNumericShape(shape) {
 function getPrimaryInputTensor(node, tensors) {
 	const inputs = Array.isArray(node.inputs) ? node.inputs : [];
 	if (inputs.length === 0) return null;
-	// Prefer non-mask, non-parameter activation/input tensors
 	for (const id of inputs) {
 		const t = tensors?.[id];
 		if (!t) continue;
@@ -584,6 +853,9 @@ function describeStepTitle(node) {
 			if (sec === 'ssm' && (low.includes('in_proj') || low.includes('in projection'))) return 'SSM Input MatMul';
 			if (sec === 'ssm' && (low.includes('out_proj') || low.includes('out projection'))) return 'SSM Output MatMul';
 			if (sec === 'audio' && (low.includes('in_proj') || low.includes('in projection'))) return 'Audio Input Projection';
+			if (low.includes('shared_gate')) return 'Shared Expert Gate MatMul';
+			if (low.includes('shared_up')) return 'Shared Expert Up MatMul';
+			if (low.includes('shared_down')) return 'Shared Expert Down MatMul';
 			if (low.includes('gate')) return 'MLP Gate MatMul';
 			if (low.includes('up') || low.includes('fc')) return 'MLP Up-Projection MatMul';
 			if (low.includes('down') || low.includes('proj')) return sec === 'mlp' ? 'MLP Down-Projection MatMul' : (raw || 'Linear Projection');
@@ -654,7 +926,7 @@ function describeStepTitle(node) {
 		case 'swiglu':
 			return 'SwiGLU Gated Activation';
 		case 'relu2':
-			return 'ReLU² Activation';
+			return low.includes('shared') ? 'Shared Expert ReLU²' : 'ReLU² Activation';
 		case 'multiply':
 			if (low.includes('gate') && low.includes('up')) return 'Gated Elementwise Gate × Up';
 			if (low.includes('y × z') || low.includes('gate_mul')) return 'SSM Output Gate (Y × Z)';
@@ -712,7 +984,7 @@ function describeStepCaption(node, skeleton, token, shapeInfo) {
 			const breakdown = mods.length === cnts.length && mods.length > 0
 				? mods.map((m, i) => `${cnts[i]} ${m}`).join(' + ')
 				: 'text & media tokens';
-			return `Concatenates ${breakdown} into one unified [${shapeInfo.outShape?.[0] ?? 'T'} × ${outD ?? '?'}] token stream`;
+			return `Sync barrier: merges parallel ${breakdown} streams into one [${shapeInfo.outShape?.[0] ?? 'T'} × ${outD ?? '?'}] sequence`;
 		}
 		case 'per_layer_embedding':
 			return `Injects a lightweight token-specific residual signal directly into this layer's hidden state`;
@@ -780,6 +1052,12 @@ function describeStepCaption(node, skeleton, token, shapeInfo) {
 			}
 			if (sec === 'audio' && (low.includes('in_proj') || low.includes('in projection'))) {
 				return `Projects flattened spectrogram frames (${inD ?? '?'} → ${outD ?? '?'}) into Conformer model width`;
+			}
+			if (low.includes('shared_up')) {
+				return `Always-on shared expert expands token vector (${inD ?? '?'} → ${outD ?? '?'}) in parallel with MoE routing`;
+			}
+			if (low.includes('shared_down')) {
+				return `Projects always-on shared expert activations (${inD ?? '?'} → ${outD ?? '?'}) back to residual width`;
 			}
 			if (low.includes('gate')) {
 				return `Computes gating branch (${inD ?? '?'} → ${outD ?? '?'}) controlling which MLP features pass through`;
@@ -922,53 +1200,65 @@ function isStepBypassedForToken(node, tokenKind) {
 	return false;
 }
 
-function renderLiveChipsInto(hostEl, stat, tokens) {
+function renderLiveChipsInto(hostEl, stat, tokens, finalTopPred = null) {
 	hostEl.textContent = '';
-	if (!stat || typeof stat !== 'object') {
-		hostEl.hidden = true;
-		return;
-	}
-
 	let count = 0;
 
-	if (typeof stat.rms === 'number' && Number.isFinite(stat.rms)) {
-		const chip = el('span', 'llm-tj-chip llm-tj-chip--rms', `RMS ${formatFloat(stat.rms, 2)}`);
-		const parts = [];
-		if (typeof stat.min === 'number' && Number.isFinite(stat.min)) parts.push(`min ${formatFloat(stat.min, 2)}`);
-		if (typeof stat.max === 'number' && Number.isFinite(stat.max)) parts.push(`max ${formatFloat(stat.max, 2)}`);
-		if (typeof stat.mean === 'number' && Number.isFinite(stat.mean)) parts.push(`mean ${formatFloat(stat.mean, 3)}`);
-		if (parts.length) chip.title = parts.join(' · ');
-		hostEl.appendChild(chip);
-		count += 1;
+	if (stat && typeof stat === 'object') {
+		if (typeof stat.rms === 'number' && Number.isFinite(stat.rms)) {
+			const chip = el('span', 'llm-tj-chip llm-tj-chip--rms', `RMS ${formatFloat(stat.rms, 2)}`);
+			const parts = [];
+			if (typeof stat.min === 'number' && Number.isFinite(stat.min)) parts.push(`min ${formatFloat(stat.min, 2)}`);
+			if (typeof stat.max === 'number' && Number.isFinite(stat.max)) parts.push(`max ${formatFloat(stat.max, 2)}`);
+			if (typeof stat.mean === 'number' && Number.isFinite(stat.mean)) parts.push(`mean ${formatFloat(stat.mean, 3)}`);
+			if (parts.length) chip.title = parts.join(' · ');
+			hostEl.appendChild(chip);
+			count += 1;
+		}
+
+		if (Array.isArray(stat.active_experts) && stat.active_experts.length > 0) {
+			const ids = stat.active_experts.map((item) => {
+				if (typeof item === 'object' && item !== null) return `#${item.id}`;
+				return `#${item}`;
+			});
+			const shown = ids.slice(0, 3).join(', ');
+			const extra = ids.length > 3 ? ` +${ids.length - 3}` : '';
+			const chip = el('span', 'llm-tj-chip llm-tj-chip--experts', `Experts ${shown}${extra}`);
+			chip.title = `Active experts: ${ids.join(', ')}`;
+			hostEl.appendChild(chip);
+			count += 1;
+		}
+
+		if (Array.isArray(stat.attn_top) && stat.attn_top.length > 0) {
+			const top = stat.attn_top[0];
+			if (top && typeof top.weight === 'number') {
+				const fromTok = findTokenByPos(tokens, top.from_pos);
+				const tokLbl = fromTok ? formatTokenQuoted(fromTok) : `#${top.from_pos}`;
+				const pct = Math.round(top.weight * 100);
+				const chip = el('span', 'llm-tj-chip llm-tj-chip--attn', `Attn → ${tokLbl} ${pct}%`);
+				chip.title = stat.attn_top
+					.slice(0, 4)
+					.map((a) => {
+						const t = findTokenByPos(tokens, a.from_pos);
+						return `${t ? formatTokenQuoted(t) : `#${a.from_pos}`}: ${Math.round((a.weight || 0) * 100)}%`;
+					})
+					.join(' · ');
+				hostEl.appendChild(chip);
+				count += 1;
+			}
+		}
 	}
 
-	if (Array.isArray(stat.active_experts) && stat.active_experts.length > 0) {
-		const ids = stat.active_experts.map((item) => {
-			if (typeof item === 'object' && item !== null) return `#${item.id}`;
-			return `#${item}`;
-		});
-		const shown = ids.slice(0, 3).join(', ');
-		const extra = ids.length > 3 ? ` +${ids.length - 3}` : '';
-		const chip = el('span', 'llm-tj-chip llm-tj-chip--experts', `Experts ${shown}${extra}`);
-		chip.title = `Active experts: ${ids.join(', ')}`;
-		hostEl.appendChild(chip);
-		count += 1;
-	}
-
-	if (Array.isArray(stat.attn_top) && stat.attn_top.length > 0) {
-		const top = stat.attn_top[0];
-		if (top && typeof top.weight === 'number') {
-			const fromTok = findTokenByPos(tokens, top.from_pos);
-			const tokLbl = fromTok ? formatTokenQuoted(fromTok) : `#${top.from_pos}`;
-			const pct = Math.round(top.weight * 100);
-			const chip = el('span', 'llm-tj-chip llm-tj-chip--attn', `Attn → ${tokLbl} ${pct}%`);
-			chip.title = stat.attn_top
-				.slice(0, 4)
-				.map((a) => {
-					const t = findTokenByPos(tokens, a.from_pos);
-					return `${t ? formatTokenQuoted(t) : `#${a.from_pos}`}: ${Math.round((a.weight || 0) * 100)}%`;
-				})
-				.join(' · ');
+	if (count === 0 && finalTopPred) {
+		const norm = normalizePrediction(finalTopPred);
+		if (norm.token !== '') {
+			const tokDisp = formatTokenDisplay(norm.token).trim() || formatTokenDisplay(norm.token);
+			const chip = el(
+				'span',
+				'llm-tj-chip llm-tj-chip--rms',
+				`Top: "${tokDisp}" ${formatPercent(norm.prob)}`,
+			);
+			chip.title = `LM Head top prediction: "${tokDisp}" (${(norm.prob * 100).toFixed(1)}%)`;
 			hostEl.appendChild(chip);
 			count += 1;
 		}
@@ -977,91 +1267,84 @@ function renderLiveChipsInto(hostEl, stat, tokens) {
 	hostEl.hidden = count === 0;
 }
 
-function renderFinalTopTokensInto(slotEl, predictions, state) {
+function renderLogitLensInto(slotEl, predictions, layerLabelText, options = {}) {
 	slotEl.textContent = '';
 	if (!Array.isArray(predictions) || predictions.length === 0) {
 		slotEl.hidden = true;
 		return;
 	}
 
-	const kLimit = state.finalTopK === 20 && predictions.length > 10 ? 20 : 10;
-	const shown = predictions.slice(0, kLimit);
-	const maxProb = Math.max(0.01, ...shown.map((p) => (typeof p?.prob === 'number' && Number.isFinite(p.prob) ? p.prob : 0)));
-
-	const card = el('div', 'llm-tj-topk-card');
-	const head = el('div', 'llm-tj-topk-head');
-	head.appendChild(el('span', 'llm-tj-lens-label', `LM Head · Top ${shown.length} Next Tokens`));
-
-	if (predictions.length > 10) {
-		const toggleBtn = el(
-			'button',
-			'llm-tj-topk-toggle',
-			state.finalTopK === 20 ? 'Show Top 10' : `Show Top ${Math.min(20, predictions.length)}`,
-		);
-		toggleBtn.type = 'button';
-		toggleBtn.addEventListener('click', () => {
-			state.finalTopK = state.finalTopK === 20 ? 10 : 20;
-			renderFinalTopTokensInto(slotEl, predictions, state);
-		});
-		head.appendChild(toggleBtn);
-	}
-	card.appendChild(head);
-
-	const list = el('div', 'llm-tj-topk-list');
-	shown.forEach((pred, idx) => {
-		const rawTok = String(pred?.token ?? '');
-		const prob = typeof pred?.prob === 'number' && Number.isFinite(pred.prob) ? pred.prob : 0;
-		const pctVal = prob * 100;
-		const pctStr = pctVal >= 1 ? `${pctVal.toFixed(1)}%` : (pctVal >= 0.05 ? `${pctVal.toFixed(2)}%` : '<0.1%');
-
-		const row = el('div', `llm-tj-topk-row${idx === 0 ? ' is-top' : ''}`);
-		const rankEl = el('span', 'llm-tj-topk-rank', `#${idx + 1}`);
-		const tokDisp = formatTokenDisplay(rawTok);
-		const tokEl = el('span', 'llm-tj-topk-tok', `"${tokDisp}"`);
-		const track = el('span', 'llm-tj-topk-track');
-		const fill = el('span', 'llm-tj-topk-fill');
-		fill.style.width = `${Math.max(2, Math.min(100, (prob / maxProb) * 100)).toFixed(1)}%`;
-		track.appendChild(fill);
-		const pctEl = el('span', 'llm-tj-topk-pct', pctStr);
-
-		const logitPart = typeof pred?.logit === 'number' && Number.isFinite(pred.logit) ? ` · logit ${pred.logit.toFixed(2)}` : '';
-		row.title = `#${idx + 1} "${tokDisp}" · ${(prob * 100).toFixed(2)}%${logitPart}`;
-
-		row.appendChild(rankEl);
-		row.appendChild(tokEl);
-		row.appendChild(track);
-		row.appendChild(pctEl);
-		list.appendChild(row);
-	});
-
-	card.appendChild(list);
-	slotEl.appendChild(card);
-	slotEl.hidden = false;
-}
-
-function renderLogitLensInto(slotEl, predictions, layerLabelText) {
-	slotEl.textContent = '';
-	if (!Array.isArray(predictions) || predictions.length === 0) {
+	const normalized = predictions.map(normalizePrediction).filter((p) => p.token !== '' || p.prob > 0);
+	if (normalized.length === 0) {
 		slotEl.hidden = true;
 		return;
 	}
 
-	const bar = el('div', 'llm-tj-lens');
+	const isFinal = Boolean(options.isFinal);
+	const showRankedBars = isFinal && normalized.length > 3;
+
+	const bar = el('div', `llm-tj-lens${showRankedBars ? ' is-final-dist' : ''}`);
 	const head = el('div', 'llm-tj-lens-head');
 	head.appendChild(el('span', 'llm-tj-lens-label', layerLabelText || 'Layer guess'));
 
+	if (showRankedBars) {
+		const totalShown = Math.min(normalized.length, 20);
+		const defaultVisible = Math.min(5, totalShown);
+		const expanded = slotEl.dataset.lensExpanded === '1';
+
+		if (totalShown > defaultVisible) {
+			const toggleBtn = el(
+				'button',
+				'llm-tj-lens-toggle',
+				expanded ? `Top ${defaultVisible}` : `Show top ${totalShown}`,
+			);
+			toggleBtn.type = 'button';
+			toggleBtn.addEventListener('click', () => {
+				slotEl.dataset.lensExpanded = slotEl.dataset.lensExpanded === '1' ? '0' : '1';
+				renderLogitLensInto(slotEl, predictions, layerLabelText, options);
+			});
+			head.appendChild(toggleBtn);
+		}
+
+		const rows = el('div', 'llm-tj-lens-rows');
+		const limit = expanded ? totalShown : defaultVisible;
+		normalized.slice(0, limit).forEach((pred, idx) => {
+			const pct = Math.max(0, Math.min(100, pred.prob * 100));
+			const row = el('div', `llm-tj-lens-row${idx === 0 ? ' is-top' : ''}`);
+			const rank = el('span', 'llm-tj-lens-rank', String(idx + 1));
+			const tokText = `"${formatTokenDisplay(pred.token).trim() || formatTokenDisplay(pred.token)}"`;
+			const tok = el('span', 'llm-tj-lens-row-tok', tokText);
+			const track = el('span', 'llm-tj-lens-bar-track');
+			const fill = el('span', 'llm-tj-lens-bar-fill');
+			fill.style.width = `${Math.max(2, pct).toFixed(1)}%`;
+			track.appendChild(fill);
+			const pctEl = el('span', 'llm-tj-lens-row-pct', formatPercent(pred.prob));
+
+			row.title = `#${idx + 1}: ${tokText} (${pct.toFixed(2)}%)`;
+			row.appendChild(rank);
+			row.appendChild(tok);
+			row.appendChild(track);
+			row.appendChild(pctEl);
+			rows.appendChild(row);
+		});
+
+		bar.appendChild(head);
+		bar.appendChild(rows);
+		slotEl.appendChild(bar);
+		slotEl.hidden = false;
+		return;
+	}
+
 	const list = el('div', 'llm-tj-lens-preds');
-	predictions.slice(0, 3).forEach((pred, idx) => {
-		const rawTok = String(pred?.token ?? '');
-		const prob = typeof pred?.prob === 'number' && Number.isFinite(pred.prob) ? pred.prob : 0;
-		const pct = Math.round(prob * 100);
+	normalized.slice(0, 3).forEach((pred, idx) => {
+		const pct = Math.round(pred.prob * 100);
 		const item = el('span', `llm-tj-lens-pill${idx === 0 ? ' is-top' : ''}`);
 		item.style.setProperty('--tj-prob', `${Math.max(4, Math.min(100, pct))}%`);
 		const prefix = idx === 0 ? '→ ' : '';
-		const tokText = `"${formatTokenDisplay(rawTok).trim() || formatTokenDisplay(rawTok)}"`;
+		const tokText = `"${formatTokenDisplay(pred.token).trim() || formatTokenDisplay(pred.token)}"`;
 		item.appendChild(el('span', 'llm-tj-lens-tok', `${prefix}${tokText}`));
-		item.appendChild(el('span', 'llm-tj-lens-pct', `${pct}%`));
-		item.title = `Logit Lens: ${tokText} (${(prob * 100).toFixed(1)}%)`;
+		item.appendChild(el('span', 'llm-tj-lens-pct', formatPercent(pred.prob)));
+		item.title = `Logit Lens: ${tokText} (${(pred.prob * 100).toFixed(1)}%)`;
 		list.appendChild(item);
 	});
 
@@ -1075,7 +1358,6 @@ function updateHeaderAndTokensDOM(state) {
 	const { dom, tokens, selectedTokenPos, liveNodeStats, logitLensByLayer } = state;
 	const selected = findTokenByPos(tokens, selectedTokenPos);
 
-	// Update tracking headline
 	dom.trackText.textContent = '';
 	if (selected) {
 		const kindWord = selected.kind === 'vision'
@@ -1093,7 +1375,6 @@ function updateHeaderAndTokensDOM(state) {
 	const isLive = hasAnyEntries(liveNodeStats) || hasAnyEntries(logitLensByLayer);
 	dom.livePill.hidden = !isLive;
 
-	// Rebuild token strip pills
 	dom.tokenStrip.textContent = '';
 	for (const tok of tokens) {
 		const isSel = selected && tok.pos === selected.pos;
@@ -1131,14 +1412,12 @@ function applyTokenSelectionToDOM(state, adjustModalityCollapse = false) {
 
 	updateHeaderAndTokensDOM(state);
 
-	// Update per-step token-aware captions & bypassed dimming
 	for (const entry of stepEntries) {
 		entry.descEl.textContent = describeStepCaption(entry.node, skeleton, selected, entry.shapeInfo);
 		const bypassed = isStepBypassedForToken(entry.node, kind);
 		entry.stepEl.classList.toggle('is-bypassed', bypassed);
 	}
 
-	// Auto-expand active modality encoder, collapse inactive modality encoders
 	if (adjustModalityCollapse) {
 		for (const stEntry of stageEntries) {
 			if (stEntry.stage.modalityTag === 'vision') {
@@ -1149,7 +1428,6 @@ function applyTokenSelectionToDOM(state, adjustModalityCollapse = false) {
 		}
 	}
 
-	// Also refresh attention live chips in case token labels changed
 	applyLiveDataToDOM(state);
 }
 
@@ -1160,15 +1438,19 @@ function setStageCollapsed(stEntry, collapsed) {
 }
 
 function applyLiveDataToDOM(state) {
-	const { liveNodeStats, logitLensByLayer, stepEntries, lensSlots, tokens, stages } = state;
+	const { liveNodeStats, logitLensByLayer, stepEntries, lensSlots, tokens, stages, finalOutputStepId } = state;
 
 	const isLive = hasAnyEntries(liveNodeStats) || hasAnyEntries(logitLensByLayer);
 	state.dom.livePill.hidden = !isLive;
 
+	const directFinal = lookupMapOrObj(logitLensByLayer, 'final');
+	const finalTopPred = Array.isArray(directFinal) && directFinal.length > 0 ? directFinal[0] : null;
+
 	for (const entry of stepEntries) {
 		const stat = lookupMapOrObj(liveNodeStats, entry.node.id);
-		renderLiveChipsInto(entry.liveChipsEl, stat, tokens);
-		entry.stepEl.classList.toggle('has-live', Boolean(stat));
+		const fallbackTop = (!stat && entry.node.id === finalOutputStepId) ? finalTopPred : null;
+		renderLiveChipsInto(entry.liveChipsEl, stat, tokens, fallbackTop);
+		entry.stepEl.classList.toggle('has-live', Boolean(stat || fallbackTop));
 	}
 
 	const allLensLayers = getAllNumericLayerKeys(logitLensByLayer);
@@ -1179,27 +1461,96 @@ function applyLiveDataToDOM(state) {
 
 	for (const slot of lensSlots) {
 		if (slot.lensLayer === 'final') {
-			const directFinal = lookupMapOrObj(logitLensByLayer, 'final');
-			if (Array.isArray(directFinal) && directFinal.length > 5) {
-				renderFinalTopTokensInto(slot.el, directFinal, state);
-			} else {
-				const preds = directFinal || (
+			const preds = (Array.isArray(directFinal) && directFinal.length > 0)
+				? directFinal
+				: (
 					highestLensLayer !== null && (!renderedLayerSet.has(highestLensLayer) || renderedLayerSet.size > 0)
 						? lookupMapOrObj(logitLensByLayer, highestLensLayer)
 						: null
 				);
-				const lbl = directFinal
-					? 'Output guess'
-					: highestLensLayer !== null
-						? `Final guess (L${highestLensLayer + 1})`
-						: 'Output guess';
-				renderLogitLensInto(slot.el, preds, lbl);
-			}
+			const lbl = (Array.isArray(directFinal) && directFinal.length > 0)
+				? `LM Head · Top ${Math.min(directFinal.length, 20)} next tokens`
+				: highestLensLayer !== null
+					? `Final guess (L${highestLensLayer + 1})`
+					: 'Output guess';
+			renderLogitLensInto(slot.el, preds, lbl, { isFinal: true });
 		} else if (typeof slot.lensLayer === 'number') {
 			const preds = lookupMapOrObj(logitLensByLayer, slot.lensLayer);
-			renderLogitLensInto(slot.el, preds, `Layer ${slot.lensLayer + 1} guess`);
+			renderLogitLensInto(slot.el, preds, `Layer ${slot.lensLayer + 1} guess`, { isFinal: false });
 		}
 	}
+}
+
+function createStepCard(node, globalStepIndex, state, stEntry, selectedToken, selectedKind, parallelCtx = null) {
+	const nodeSec = normalizeSection(node.section);
+	const shapeInfo = buildShapeTransition(node, state.skeleton);
+
+	const stepEl = el('button', `llm-tj-step${parallelCtx ? ' is-parallel-branch' : ''}`);
+	stepEl.type = 'button';
+	stepEl.dataset.nodeId = node.id;
+	stepEl.dataset.section = nodeSec;
+	stepEl.dataset.op = String(node.op || '');
+
+	const railDot = el('span', 'llm-tj-rail-dot');
+	railDot.setAttribute('aria-hidden', 'true');
+
+	const content = el('span', 'llm-tj-step-content');
+
+	const topRow = el('span', 'llm-tj-step-top');
+	const numEl = el('span', 'llm-tj-step-num', String(globalStepIndex));
+	const titleEl = el('span', 'llm-tj-step-title', describeStepTitle(node));
+	const waitBadge = el('span', 'llm-tj-wait-badge', 'Waiting');
+	waitBadge.hidden = true;
+	topRow.appendChild(numEl);
+	topRow.appendChild(titleEl);
+	topRow.appendChild(waitBadge);
+
+	content.appendChild(topRow);
+
+	const descEl = el('span', 'llm-tj-step-desc', describeStepCaption(node, state.skeleton, selectedToken, shapeInfo));
+	content.appendChild(descEl);
+
+	const footRow = el('span', 'llm-tj-step-foot');
+	if (shapeInfo.display) {
+		const shapePill = el('span', 'llm-tj-shape', shapeInfo.display);
+		if (shapeInfo.exactTitle && shapeInfo.exactTitle !== shapeInfo.display) {
+			shapePill.title = `Exact tensor shape: ${shapeInfo.exactTitle}`;
+		}
+		footRow.appendChild(shapePill);
+	}
+	const liveChipsEl = el('span', 'llm-tj-live-chips');
+	liveChipsEl.hidden = true;
+	footRow.appendChild(liveChipsEl);
+	content.appendChild(footRow);
+
+	stepEl.appendChild(railDot);
+	stepEl.appendChild(content);
+
+	if (isStepBypassedForToken(node, selectedKind)) {
+		stepEl.classList.add('is-bypassed');
+	}
+
+	stepEl.addEventListener('click', () => {
+		highlightJourneyNode(state.container, node.id);
+		if (typeof state.onSelectNode === 'function') {
+			state.onSelectNode(node.id);
+		}
+	});
+
+	const stepEntry = {
+		node,
+		stepEl,
+		descEl,
+		liveChipsEl,
+		waitBadge,
+		shapeInfo,
+		stEntry,
+		parallelGroupEl: parallelCtx?.groupEl || null,
+		waveEl: parallelCtx?.waveEl || null,
+	};
+	state.stepEntries.push(stepEntry);
+	state.stepById.set(node.id, stepEntry);
+	return stepEl;
 }
 
 /* --- Public Exported API ------------------------------------------- */
@@ -1213,7 +1564,7 @@ function applyLiveDataToDOM(state) {
  * @param {Array<{id?:number,text:string,pos?:number,kind?:string}>} [options.tokens]
  * @param {number} [options.selectedTokenPos]
  * @param {Map<string,object>|Record<string,object>} [options.liveNodeStats]
- * @param {Map<number,Array>|Record<string,Array>} [options.logitLensByLayer]
+ * @param {Map<number|string,Array>|Record<string,Array>} [options.logitLensByLayer]
  * @param {(pos:number)=>void} [options.onSelectToken]
  * @param {(nodeId:string)=>void} [options.onSelectNode]
  */
@@ -1240,14 +1591,13 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 		: defaultSelectedPos(tokens);
 
 	const orderedNodes = topologicalOrderNodes(skeleton);
-	const stages = buildStages(skeleton, orderedNodes);
+	const { stages, hasParallelPrefill, prefillBranches } = buildStages(skeleton, orderedNodes);
 	const selectedToken = findTokenByPos(tokens, selectedTokenPos);
 	const selectedKind = selectedToken?.kind || 'text';
 
-	// Build root DOM
 	const root = el('div', 'llm-tj');
 
-	// Top sticky header + token strip
+	// Top header + interactive token strip
 	const header = el('div', 'llm-tj-header');
 	const trackRow = el('div', 'llm-tj-track-row');
 	const trackText = el('div', 'llm-tj-track-text');
@@ -1271,12 +1621,13 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 	root.appendChild(header);
 
 	// Compact meta summary bar
+	const totalParallelGroups = stages.reduce((acc, s) => acc + (s.parallelGroupCount || 0), 0);
 	const metaBar = el('div', 'llm-tj-meta-bar');
-	const metaText = el(
-		'span',
-		'llm-tj-meta-text',
-		`${stages.length} stages · ${orderedNodes.length} ops`,
-	);
+	const metaParts = [`${stages.length} stages`, `${orderedNodes.length} ops`];
+	if (totalParallelGroups > 0) {
+		metaParts.push(`${totalParallelGroups} parallel forks`);
+	}
+	const metaText = el('span', 'llm-tj-meta-text', metaParts.join(' · '));
 	metaBar.appendChild(metaText);
 
 	let toggleAllBtn = null;
@@ -1290,10 +1641,33 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 	// Chronological timeline
 	const timeline = el('div', 'llm-tj-timeline');
 
+	if (hasParallelPrefill && prefillBranches.length > 1) {
+		const banner = el('div', 'llm-tj-parallel-banner');
+		banner.appendChild(el('span', 'llm-tj-parallel-icon', '⑂'));
+		banner.appendChild(
+			el(
+				'span',
+				'llm-tj-parallel-banner-txt',
+				`Parallel prefill: ${prefillBranches.join(' + ')} run concurrently → sync at Modality Merge`,
+			),
+		);
+		timeline.appendChild(banner);
+	}
+
 	const stepEntries = [];
 	const stepById = new Map();
 	const stageEntries = [];
 	const lensSlots = [];
+	const parallelGroupEls = [];
+	const waveEls = [];
+
+	// Determine final LM Head / output step id for plain llama-server top-token chip fallback
+	const outputStage = stages.find((s) => s.section === 'output');
+	let finalOutputStepId = null;
+	if (outputStage && outputStage.nodes.length > 0) {
+		const lmHead = outputStage.nodes.find((n) => /lm_head|lm head/i.test(`${n.id} ${n.label}`));
+		finalOutputStepId = (lmHead || outputStage.nodes[outputStage.nodes.length - 1]).id;
+	}
 
 	let globalStepIndex = 0;
 
@@ -1311,8 +1685,11 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 		stepById,
 		stageEntries,
 		lensSlots,
-		activeNodeId: null,
-		finalTopK: 10,
+		parallelGroupEls,
+		waveEls,
+		finalOutputStepId,
+		activeNodeIds: [],
+		waitingNodeIds: [],
 		dom: { root, trackText, livePill, tokenStrip, timeline },
 	};
 
@@ -1335,6 +1712,11 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 		}
 
 		const rightWrap = el('span', 'llm-tj-stage-right');
+		if (stage.isParallelPrefill) {
+			const parTag = el('span', 'llm-tj-stage-par', '∥');
+			parTag.title = 'Runs in parallel during multimodal prefill';
+			rightWrap.appendChild(parTag);
+		}
 		if (stage.modalityTag === 'vision') {
 			rightWrap.appendChild(el('span', 'llm-tj-stage-mod is-vision', 'IMG'));
 		} else if (stage.modalityTag === 'audio') {
@@ -1354,7 +1736,6 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 		const stEntry = { stage, stageEl, headBtn, bodyEl, collapsed: false };
 		stageEntries.push(stEntry);
 
-		// Default collapse only inactive multimodal encoder branches so text token path is front-and-center
 		const shouldCollapseInitially = (
 			(stage.modalityTag === 'vision' && selectedKind !== 'vision') ||
 			(stage.modalityTag === 'audio' && selectedKind !== 'audio')
@@ -1365,68 +1746,72 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 			setStageCollapsed(stEntry, !stEntry.collapsed);
 		});
 
-		for (const node of stage.nodes) {
-			globalStepIndex += 1;
-			const nodeSec = normalizeSection(node.section);
-			const shapeInfo = buildShapeTransition(node, skeleton);
-
-			const stepEl = el('button', 'llm-tj-step');
-			stepEl.type = 'button';
-			stepEl.dataset.nodeId = node.id;
-			stepEl.dataset.section = nodeSec;
-			stepEl.dataset.op = String(node.op || '');
-
-			const railDot = el('span', 'llm-tj-rail-dot');
-			railDot.setAttribute('aria-hidden', 'true');
-
-			const content = el('span', 'llm-tj-step-content');
-
-			const topRow = el('span', 'llm-tj-step-top');
-			const numEl = el('span', 'llm-tj-step-num', String(globalStepIndex));
-			const titleEl = el('span', 'llm-tj-step-title', describeStepTitle(node));
-			topRow.appendChild(numEl);
-			topRow.appendChild(titleEl);
-
-			content.appendChild(topRow);
-
-			const descEl = el('span', 'llm-tj-step-desc', describeStepCaption(node, skeleton, selectedToken, shapeInfo));
-			content.appendChild(descEl);
-
-			const footRow = el('span', 'llm-tj-step-foot');
-			if (shapeInfo.display) {
-				const shapePill = el('span', 'llm-tj-shape', shapeInfo.display);
-				if (shapeInfo.exactTitle && shapeInfo.exactTitle !== shapeInfo.display) {
-					shapePill.title = `Exact tensor shape: ${shapeInfo.exactTitle}`;
+		for (const seg of stage.segments) {
+			if (seg.type === 'single') {
+				if (seg.node.op === 'modality_merge' && hasParallelPrefill) {
+					const syncChip = el(
+						'div',
+						'llm-tj-converge-cue is-sync',
+						`↘ Sync barrier · converges ${prefillBranches.join(' + ')}`,
+					);
+					bodyEl.appendChild(syncChip);
 				}
-				footRow.appendChild(shapePill);
-			}
-			const liveChipsEl = el('span', 'llm-tj-live-chips');
-			liveChipsEl.hidden = true;
-			footRow.appendChild(liveChipsEl);
-			content.appendChild(footRow);
+				globalStepIndex += 1;
+				bodyEl.appendChild(createStepCard(seg.node, globalStepIndex, state, stEntry, selectedToken, selectedKind, null));
+			} else if (seg.type === 'parallel') {
+				const groupEl = el('div', 'llm-tj-parallel-group');
+				groupEl.dataset.section = stage.section;
+				groupEl.dataset.paths = String(seg.maxPaths);
+				parallelGroupEls.push(groupEl);
 
-			stepEl.appendChild(railDot);
-			stepEl.appendChild(content);
-
-			if (isStepBypassedForToken(node, selectedKind)) {
-				stepEl.classList.add('is-bypassed');
-			}
-
-			stepEl.addEventListener('click', () => {
-				highlightJourneyNode(container, node.id);
-				if (typeof state.onSelectNode === 'function') {
-					state.onSelectNode(node.id);
+				const pHead = el('div', 'llm-tj-parallel-head');
+				const pBadge = el('span', 'llm-tj-parallel-badge', `⑂ Parallel · ${seg.maxPaths} paths`);
+				pHead.appendChild(pBadge);
+				if (seg.pathSummary) {
+					pHead.appendChild(el('span', 'llm-tj-parallel-paths', seg.pathSummary));
 				}
-			});
+				groupEl.appendChild(pHead);
 
-			bodyEl.appendChild(stepEl);
+				const pBody = el('div', 'llm-tj-parallel-body');
+				const multiWave = seg.waves.length > 1;
+				seg.waves.forEach((waveNodes, wIdx) => {
+					const waveEl = el('div', 'llm-tj-parallel-wave');
+					waveEl.dataset.wave = String(wIdx + 1);
+					waveEls.push(waveEl);
 
-			const stepEntry = { node, stepEl, descEl, liveChipsEl, shapeInfo, stEntry };
-			stepEntries.push(stepEntry);
-			stepById.set(node.id, stepEntry);
+					if (multiWave) {
+						const wLabel = el(
+							'div',
+							'llm-tj-wave-label',
+							`Concurrent step ${wIdx + 1}/${seg.waves.length} · ${waveNodes.length} ops`,
+						);
+						waveEl.appendChild(wLabel);
+					}
+
+					const cardsWrap = el('div', 'llm-tj-parallel-cards');
+					for (const node of waveNodes) {
+						globalStepIndex += 1;
+						cardsWrap.appendChild(
+							createStepCard(node, globalStepIndex, state, stEntry, selectedToken, selectedKind, {
+								groupEl,
+								waveEl,
+							}),
+						);
+					}
+					waveEl.appendChild(cardsWrap);
+					pBody.appendChild(waveEl);
+				});
+				groupEl.appendChild(pBody);
+
+				if (seg.convergeTitle) {
+					const foot = el('div', 'llm-tj-parallel-foot', `↘ Converges at ${seg.convergeTitle}`);
+					groupEl.appendChild(foot);
+				}
+
+				bodyEl.appendChild(groupEl);
+			}
 		}
 
-		// Optional Logit Lens slot at end of layer / output stage
 		if (stage.lensLayer !== null && stage.lensLayer !== undefined) {
 			const lensSlotEl = el('div', 'llm-tj-lens-slot');
 			lensSlotEl.dataset.layer = String(stage.lensLayer);
@@ -1466,57 +1851,102 @@ export function renderTokenJourney(container, skeleton, options = {}) {
 	return {
 		stepCount: orderedNodes.length,
 		stageCount: stages.length,
+		parallelGroupCount: totalParallelGroups,
 		tokens: tokens.slice(),
 		selectedTokenPos,
 	};
 }
 
 /**
- * Mark the matching `.llm-tj-step[data-node-id="..."]` as `.is-active`
- * and smoothly scroll it into view.
+ * Highlight one or more active step cards (and optional waiting branch cards).
+ *
+ * Backwards-compatible with single-node inspector clicks (`highlightJourneyNode(el, 'L0.q_proj')`)
+ * AND supports concurrent data-flow playback waves (`highlightJourneyNode(el, ['L0.q_proj', 'L0.k_proj', 'L0.v_proj'], ['embed.lookup'])`).
  *
  * @param {HTMLElement} container
- * @param {string} nodeId
+ * @param {string|string[]|Set<string>|null} activeNodeIds
+ * @param {string|string[]|Set<string>} [waitingNodeIds]
  */
-export function highlightJourneyNode(container, nodeId) {
+export function highlightJourneyNode(container, activeNodeIds, waitingNodeIds = []) {
 	if (!container) return;
 	clearJourneyHighlight(container);
-	if (!nodeId) return;
+
+	const isFlowCall = Array.isArray(activeNodeIds) || activeNodeIds instanceof Set || (Array.isArray(waitingNodeIds) && waitingNodeIds.length > 0) || (waitingNodeIds instanceof Set && waitingNodeIds.size > 0);
+	const activeList = normalizeIdList(activeNodeIds);
+	const activeSet = new Set(activeList);
+	const waitingList = normalizeIdList(waitingNodeIds).filter((id) => !activeSet.has(id));
+
+	if (activeList.length === 0 && waitingList.length === 0) return;
 
 	const state = containerStates.get(container);
-	let target = null;
-	if (state && state.stepById.has(nodeId)) {
-		const entry = state.stepById.get(nodeId);
+	let scrollTarget = null;
+
+	const resolveEntry = (nodeId) => {
+		if (state && state.stepById.has(nodeId)) {
+			return state.stepById.get(nodeId);
+		}
+		if (typeof container.querySelectorAll === 'function') {
+			const steps = container.querySelectorAll('.llm-tj-step[data-node-id]');
+			for (const step of steps) {
+				if (step.dataset?.nodeId === nodeId) {
+					return { stepEl: step, stEntry: null, waitBadge: null, parallelGroupEl: null, waveEl: null };
+				}
+			}
+		}
+		return null;
+	};
+
+	const expandParentStage = (entry) => {
 		if (entry.stEntry && entry.stEntry.collapsed) {
 			setStageCollapsed(entry.stEntry, false);
+		} else if (!entry.stEntry && entry.stepEl?.closest) {
+			const parentStage = entry.stepEl.closest('.llm-tj-stage');
+			if (parentStage) parentStage.classList.remove('is-collapsed');
 		}
-		target = entry.stepEl;
-		state.activeNodeId = nodeId;
-	} else if (typeof container.querySelector === 'function') {
-		const steps = container.querySelectorAll('.llm-tj-step[data-node-id]');
-		for (const step of steps) {
-			if (step.dataset?.nodeId === nodeId) {
-				target = step;
-				const parentStage = step.closest?.('.llm-tj-stage');
-				if (parentStage) parentStage.classList.remove('is-collapsed');
-				break;
-			}
+	};
+
+	for (const nodeId of activeList) {
+		const entry = resolveEntry(nodeId);
+		if (!entry) continue;
+		expandParentStage(entry);
+		entry.stepEl.classList.add('is-active');
+		if (isFlowCall) entry.stepEl.classList.add('is-flow-active');
+		if (entry.parallelGroupEl) entry.parallelGroupEl.classList.add('has-active');
+		if (entry.waveEl) entry.waveEl.classList.add('has-active');
+		if (!scrollTarget) {
+			scrollTarget = (isFlowCall && activeList.length > 1 && entry.waveEl)
+				? entry.waveEl
+				: entry.stepEl;
 		}
 	}
 
-	if (!target) return;
-	target.classList.add('is-active');
-	if (typeof target.scrollIntoView === 'function') {
+	for (const nodeId of waitingList) {
+		const entry = resolveEntry(nodeId);
+		if (!entry) continue;
+		expandParentStage(entry);
+		entry.stepEl.classList.add('is-flow-waiting');
+		if (entry.waitBadge) entry.waitBadge.hidden = false;
+		if (entry.parallelGroupEl) entry.parallelGroupEl.classList.add('has-waiting');
+		if (entry.waveEl) entry.waveEl.classList.add('has-waiting');
+		if (!scrollTarget) scrollTarget = entry.stepEl;
+	}
+
+	if (state) {
+		state.activeNodeIds = activeList;
+		state.waitingNodeIds = waitingList;
+	}
+
+	if (scrollTarget && typeof scrollTarget.scrollIntoView === 'function') {
 		try {
-			target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+			scrollTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 		} catch {
-			target.scrollIntoView();
+			scrollTarget.scrollIntoView();
 		}
 	}
 }
 
 /**
- * Clear active step highlight inside `container`.
+ * Clear active and waiting step highlights inside `container`.
  *
  * @param {HTMLElement} container
  */
@@ -1524,19 +1954,41 @@ export function clearJourneyHighlight(container) {
 	if (!container) return;
 	const state = containerStates.get(container);
 	if (state) {
-		if (state.activeNodeId && state.stepById.has(state.activeNodeId)) {
-			state.stepById.get(state.activeNodeId).stepEl.classList.remove('is-active');
+		for (const id of state.activeNodeIds || []) {
+			const entry = state.stepById.get(id);
+			if (!entry) continue;
+			entry.stepEl.classList.remove('is-active', 'is-flow-active');
 		}
-		state.activeNodeId = null;
+		for (const id of state.waitingNodeIds || []) {
+			const entry = state.stepById.get(id);
+			if (!entry) continue;
+			entry.stepEl.classList.remove('is-flow-waiting');
+			if (entry.waitBadge) entry.waitBadge.hidden = true;
+		}
+		for (const g of state.parallelGroupEls || []) {
+			g.classList.remove('has-active', 'has-waiting');
+		}
+		for (const w of state.waveEls || []) {
+			w.classList.remove('has-active', 'has-waiting');
+		}
+		state.activeNodeIds = [];
+		state.waitingNodeIds = [];
 	}
+
 	if (typeof container.querySelectorAll === 'function') {
-		const actives = container.querySelectorAll('.llm-tj-step.is-active');
-		for (const node of actives) node.classList.remove('is-active');
+		const steps = container.querySelectorAll('.llm-tj-step.is-active, .llm-tj-step.is-flow-active, .llm-tj-step.is-flow-waiting');
+		for (const node of steps) {
+			node.classList.remove('is-active', 'is-flow-active', 'is-flow-waiting');
+		}
+		const groups = container.querySelectorAll('.llm-tj-parallel-group.has-active, .llm-tj-parallel-group.has-waiting, .llm-tj-parallel-wave.has-active, .llm-tj-parallel-wave.has-waiting');
+		for (const g of groups) {
+			g.classList.remove('has-active', 'has-waiting');
+		}
 	}
 }
 
 /**
- * Update token pills, live per-step stat chips, and per-layer Logit Lens badges
+ * Update token pills, live per-step stat chips, and per-layer / LM Head Logit Lens badges
  * in-place without losing scroll position.
  *
  * @param {HTMLElement} container
@@ -1544,7 +1996,7 @@ export function clearJourneyHighlight(container) {
  * @param {Array} [data.tokens]
  * @param {number} [data.selectedTokenPos]
  * @param {Map<string,object>|Record<string,object>} [data.liveNodeStats]
- * @param {Map<number,Array>|Record<string,Array>} [data.logitLensByLayer]
+ * @param {Map<number|string,Array>|Record<string,Array>} [data.logitLensByLayer]
  */
 export function updateJourneyLiveData(container, data = {}) {
 	if (!container || !data) return;
@@ -1557,7 +2009,6 @@ export function updateJourneyLiveData(container, data = {}) {
 	if (Array.isArray(data.tokens) && data.tokens.length > 0) {
 		state.tokens = normalizeProvidedTokens(data.tokens);
 		tokenChanged = true;
-		// Keep selectedTokenPos valid if new token list is shorter or if caller did not pass one
 		if (data.selectedTokenPos === undefined) {
 			const stillExists = state.tokens.some((t) => t.pos === state.selectedTokenPos);
 			if (!stillExists) {

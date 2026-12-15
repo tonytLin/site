@@ -89,6 +89,7 @@
 											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-inkling" type="button" data-preset-url="/tools/llm/assets/skeletons/inkling-2-mini.json" data-preset-label="Inkling 2 Mini">Inkling 2 Mini</button>
 											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-minimax" type="button" data-preset-url="/tools/llm/assets/skeletons/minimax-m4.json" data-preset-label="MiniMax M4">MiniMax M4</button>
 											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-qwen35" type="button" data-preset-url="/tools/llm/assets/skeletons/qwen-3.5.json" data-preset-label="Qwen 3.5">Qwen 3.5</button>
+											<button class="llm-panel-button llm-panel-button--secondary" id="llm-load-llama4" type="button" data-preset-url="/tools/llm/assets/skeletons/llama-4-scout.json" data-preset-label="Llama 4 Scout">Llama 4 Scout</button>
 										</div>
 									</section>
 
@@ -132,45 +133,6 @@
 										</div>
 									</section>
 
-									<!-- Live llama.cpp bridge -->
-									<section class="llm-panel-section llm-llama-section" id="llm-llama-section" aria-label="Live llama.cpp bridge">
-										<label class="llm-panel-label" for="llm-llama-url">Live llama.cpp bridge</label>
-										<div class="llm-hf-row">
-											<input
-												class="llm-hf-input"
-												id="llm-llama-url"
-												type="text"
-												spellcheck="false"
-												autocomplete="off"
-												value="http://127.0.0.1:8081"
-												placeholder="http://127.0.0.1:8081"
-											>
-											<button class="llm-panel-button llm-hf-go" id="llm-llama-connect" type="button">Connect</button>
-										</div>
-										<div class="llm-llama-status" id="llm-llama-status" hidden>
-											<span class="llm-llama-dot" aria-hidden="true"></span>
-											<span class="llm-llama-status-text" id="llm-llama-status-text"></span>
-										</div>
-										<div class="llm-llama-infer" id="llm-llama-infer-box" hidden>
-											<div class="llm-hf-row">
-												<input
-													class="llm-hf-input"
-													id="llm-llama-prompt"
-													type="text"
-													spellcheck="false"
-													autocomplete="off"
-													value="The quick brown fox"
-													placeholder="Prompt to trace live…"
-												>
-												<button class="llm-panel-button llm-hf-go" id="llm-llama-run" type="button">Run live</button>
-											</div>
-											<div class="llm-llama-infer-meta">
-												<span class="llm-llama-output" id="llm-llama-output">Ready to stream live activations &amp; Logit Lens</span>
-												<button class="llm-link-btn" id="llm-llama-open-journey" type="button">Open Journey ›</button>
-											</div>
-										</div>
-									</section>
-
 									<!-- Skeleton JSON file actions -->
 									<section class="llm-panel-section" aria-label="Skeleton JSON file actions">
 										<span class="llm-panel-label">Skeleton JSON</span>
@@ -189,6 +151,49 @@
 											<button class="llm-link-btn" id="llm-cache-clear" type="button">Clear</button>
 										</div>
 										<ul class="llm-cache-list" id="llm-cache-list"></ul>
+									</section>
+
+									<!-- Live llama.cpp -->
+									<section class="llm-panel-section llm-llama-section" id="llm-llama-section" aria-label="Live llama.cpp">
+										<div class="llm-section-head">
+											<label class="llm-panel-label" for="llm-llama-url">Live llama.cpp</label>
+											<button class="llm-link-btn" id="llm-open-llama-guide" type="button">Setup guide</button>
+										</div>
+										<p class="llm-llama-desc">Connect to a local <code>llama-server</code> to stream real tokens &amp; next-token probabilities into Token Journey and Block Inspector.</p>
+										<div class="llm-hf-row">
+											<input
+												class="llm-hf-input"
+												id="llm-llama-url"
+												type="text"
+												spellcheck="false"
+												autocomplete="off"
+												value="http://127.0.0.1:8080"
+												placeholder="http://127.0.0.1:8080"
+											>
+											<button class="llm-panel-button llm-hf-go" id="llm-llama-connect" type="button">Connect</button>
+										</div>
+										<div class="llm-llama-status" id="llm-llama-status" hidden>
+											<span class="llm-llama-dot" aria-hidden="true"></span>
+											<span class="llm-llama-status-text" id="llm-llama-status-text"></span>
+										</div>
+										<div class="llm-llama-infer" id="llm-llama-infer-box" hidden>
+											<div class="llm-hf-row">
+												<input
+													class="llm-hf-input"
+													id="llm-llama-prompt"
+													type="text"
+													spellcheck="false"
+													autocomplete="off"
+													value="The quick brown fox"
+													placeholder="Prompt to run live…"
+												>
+												<button class="llm-panel-button llm-hf-go" id="llm-llama-run" type="button">Run live</button>
+											</div>
+											<div class="llm-llama-infer-meta">
+												<span class="llm-llama-output" id="llm-llama-output">Ready — click Run live to stream tokens &amp; probabilities</span>
+												<button class="llm-link-btn" id="llm-llama-open-journey" type="button">Open Journey ›</button>
+											</div>
+										</div>
 									</section>
 
 									<!-- Data-flow playback (moved here near Flow speed) -->
@@ -216,9 +221,9 @@
 										<div class="llm-flow-speed-control">
 											<div class="llm-flow-speed-row">
 												<label class="llm-panel-sublabel" for="llm-flow-speed">Flow speed</label>
-												<span class="llm-flow-speed-val" id="llm-flow-speed-val">6×</span>
+												<span class="llm-flow-speed-val" id="llm-flow-speed-val">1×</span>
 											</div>
-											<input class="llm-flow-speed" id="llm-flow-speed" type="range" min="1" max="10" step="1" value="6">
+											<input class="llm-flow-speed" id="llm-flow-speed" type="range" min="1" max="11" step="1" value="6">
 										</div>
 									</section>
 
@@ -415,6 +420,49 @@
 					<div class="llm-guide-card">
 						<h4>4. What if a model generates images or audio?</h4>
 						<p>Models that output images or sound add a multimodal output pathway at the end of the decoder using one of two designs: <strong>(a) Discrete Codec Tokens</strong> — the LM head predicts special visual/audio codebook IDs that a separate VQ-VAE or audio codec decoder turns back into pixels/waveforms; or <strong>(b) Diffusion / Flow-Matching Head</strong> — the LLM outputs conditioning latents into a Diffusion Transformer (DiT) denoiser + VAE decoder to synthesize high-res images or video.</p>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<!-- Modal: Live llama.cpp Setup Guide -->
+		<div class="llm-modal-backdrop" id="llm-llama-modal" hidden role="dialog" aria-modal="true" aria-labelledby="llm-llama-modal-title">
+			<div class="llm-modal llm-modal--narrow">
+				<div class="llm-modal-header">
+					<div>
+						<span class="llm-panel-kicker">Local Inference Setup</span>
+						<h2 class="llm-modal-title" id="llm-llama-modal-title">How to Connect Live llama.cpp</h2>
+					</div>
+					<button class="llm-inspector-close" id="llm-llama-modal-close" type="button" aria-label="Close modal">×</button>
+				</div>
+				<div class="llm-modal-pane llm-guide-body">
+					<div class="llm-guide-card">
+						<h4>1. Install llama.cpp</h4>
+						<p>Install the official <code>llama-server</code> CLI on your machine:</p>
+						<pre class="llm-guide-code"><code># macOS
+brew install llama.cpp
+
+# Linux (Arch / Homebrew / GitHub Releases)
+sudo pacman -S llama.cpp
+# or: brew install llama.cpp
+
+# Windows
+winget install ggml.llamacpp</code></pre>
+					</div>
+					<div class="llm-guide-card">
+						<h4>2. Start a local server (default port 8080)</h4>
+						<p>Launch <code>llama-server</code> with any Hugging Face GGUF model — this downloads a ~40 MB TinyGemma 3 model automatically and listens on <code>http://127.0.0.1:8080</code>:</p>
+						<pre class="llm-guide-code"><code>llama-server -hf ggml-org/tinygemma3-GGUF:Q8_0</code></pre>
+						<p>Leave the terminal running, keep <code>http://127.0.0.1:8080</code> in the <strong>Live llama.cpp</strong> box, and click <strong>Connect</strong>.</p>
+					</div>
+					<div class="llm-guide-card">
+						<h4>3. Stream real tokens &amp; Top-20 probabilities</h4>
+						<p>Enter a prompt and click <strong>Run live</strong>. <strong>Token Journey</strong> updates with real prompt tokenization and next-token predictions, and clicking any Output Head / LM Head block in 3D reveals the real Top-10 / Top-20 probability distribution.</p>
+					</div>
+					<div class="llm-guide-card">
+						<h4>4. Standard llama-server vs. optional llama-viz-bridge</h4>
+						<p><strong>Standard <code>llama-server</code> (port <code>8080</code>)</strong>: zero custom build — streams real tokenization, generated tokens, and Top-20 LM Head probabilities onto your current or matched architecture diagram.</p>
+						<p style="margin-top:6px"><strong>Optional <code>llama-viz-bridge</code> (port <code>8081</code>)</strong>: custom C++ <code>cb_eval</code> server (or <code>mock_bridge.py</code>) in <code>tools/llm/llama-viz-bridge/</code> — additionally captures per-layer activation RMS/min/max/mean, sparklines, active MoE experts, attention weights, and per-layer Logit Lens.</p>
 					</div>
 				</div>
 			</div>

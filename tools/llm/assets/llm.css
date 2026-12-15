@@ -548,13 +548,26 @@
 	word-break: break-word;
 }
 
-/* Live llama.cpp bridge section */
+/* Live llama.cpp section */
 .llm-llama-section{
 	padding: 10px 11px;
 	border: 1px solid var(--llm-border);
 	border-radius: 8px;
 	background: var(--llm-surface-subtle);
 	gap: 7px;
+}
+
+.llm-llama-desc{
+	margin: 0;
+	font-size: 10.2px;
+	line-height: 1.42;
+	color: var(--llm-muted);
+}
+
+.llm-llama-desc code{
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.94em;
+	color: var(--llm-accent);
 }
 
 .llm-llama-status{
@@ -2149,6 +2162,24 @@
 	color: var(--llm-accent);
 }
 
+.llm-guide-code{
+	margin: 6px 0;
+	padding: 8px 10px;
+	border: 1px solid var(--llm-border);
+	border-radius: 6px;
+	background: var(--llm-surface-solid);
+	overflow-x: auto;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 10.5px;
+	line-height: 1.5;
+	color: var(--llm-ink);
+}
+
+.llm-guide-code code{
+	color: inherit;
+	font-size: inherit;
+}
+
 /* --- Viewport Footer (Legend + Credit + Hint, never collides) ---- */
 
 .llm-viewport-footer{
@@ -2556,8 +2587,24 @@
 		max-width: calc(100% - 140px);
 	}
 
+	.llm-viewport-controls{
+		top: 8px;
+		right: 8px;
+		left: 52px;
+		flex-direction: row;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 4px;
+	}
+
+	.llm-reset{
+		padding: 4px 7px;
+		font-size: 9px;
+	}
+
 	.llm-model-card.is-world-anchored{
-		max-width: calc(100vw - 40px);
+		max-width: calc(100vw - 64px);
+		padding: 6px 10px;
 	}
 
 	.llm-model-title{
@@ -2567,6 +2614,33 @@
 
 	.llm-model-stats{
 		font-size: 8px;
+	}
+
+	.llm-label{
+		padding: 0.06em 0.22em;
+		border-radius: 2px;
+		line-height: 1.15;
+	}
+
+	#llm-viewport.llm-skeleton-mode .llm-label{
+		font-size: calc(5.2px * var(--label-scale, 1));
+	}
+
+	#llm-viewport.llm-skeleton-mode .llm-label--weight-badge{
+		font-size: calc(5.2px * var(--label-scale, 1));
+	}
+
+	#llm-viewport.llm-skeleton-mode .llm-label--long{
+		font-size: calc(4.7px * var(--label-scale, 1));
+	}
+
+	#llm-viewport.llm-skeleton-mode .llm-label--very-long{
+		font-size: calc(4.3px * var(--label-scale, 1));
+	}
+
+	#llm-viewport.llm-skeleton-mode .llm-label--section{
+		font-size: calc(5.2px * var(--label-scale, 1));
+		padding: 0.05em 0.22em;
 	}
 
 	.llm-hint-desktop{ display: none; }

@@ -986,6 +986,10 @@
 }
 
 @media (max-width: 680px){
+	.llm-layer-map.is-world-anchored{
+		max-width: calc(100vw - 64px);
+	}
+
 	.llm-lm-track{
 		flex-wrap: wrap;
 		gap: 4px;

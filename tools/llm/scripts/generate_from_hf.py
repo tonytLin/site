@@ -57,7 +57,7 @@ def parse_hf_url(raw: str) -> tuple[str, str]:
     revision = "main"
 
     m = re.match(
-        r"^https?://(?:www\.)?huggingface\.co/([^/]+/[^/]+)(?:/(?:tree|blob|resolve)/([^/]+))?",
+        r"^(?:https?://)?(?:www\.)?(?:huggingface\.co|hf\.co)/([^/]+/[^/]+)(?:/(?:tree|blob|resolve|raw)/([^/]+))?",
         text,
         flags=re.IGNORECASE,
     )
@@ -271,6 +271,8 @@ def _inspect_checkpoint_weights(
     info: dict[str, Any] = {
         "key_count": len(all_keys),
         "has_qk_norm": False,
+        "has_shared_gate": False,
+        "has_residual_gate": False,
         "num_experts": 0,
         "first_k_dense": 0,
         "shared_experts": 0,
@@ -289,6 +291,8 @@ def _inspect_checkpoint_weights(
     dense_mlp_re = re.compile(r"(?:^|\.)(?:layers|blocks|h)\.(\d+)\.(?:.*\.)?(?:mlp|feed_forward)\.(?:gate_proj|up_proj|fc1|w1|c_fc)(?:\.|$)")
     shared_idx_re = re.compile(r"(?:^|\.)shared_experts\.(\d+)(?:\.|$)")
     shared_any_re = re.compile(r"(?:^|\.)shared_experts?(?:\.|_|$)")
+    shared_gate_re = re.compile(r"(?:^|\.)shared_experts?(?:\.\d+)?\.(?:gate_proj|w1)(?:\.|$)")
+    res_gate_re = re.compile(r"(?:^|\.)(?:residual_gate|attn_res_gate|mlp_res_gate|gated_residual)(?:\.|$)")
 
     max_expert_idx = -1
     expert_layers: set[int] = set()
@@ -300,6 +304,11 @@ def _inspect_checkpoint_weights(
         if not info["has_qk_norm"] and qk_norm_re.search(k):
             info["has_qk_norm"] = True
             info["matched_examples"]["qk_norm"] = k
+        if not info["has_shared_gate"] and shared_gate_re.search(k):
+            info["has_shared_gate"] = True
+        if not info["has_residual_gate"] and res_gate_re.search(k):
+            info["has_residual_gate"] = True
+            info["matched_examples"]["gated_residual"] = k
 
         m_exp = expert_idx_re.search(k)
         if m_exp:
@@ -399,6 +408,20 @@ def _detect_gated_mlp(model_type: str, cfg: dict[str, Any], act_op: str) -> bool
     return True
 
 
+def _format_ctx_len(tokens: int) -> str:
+    if tokens >= 1_000_000:
+        m = tokens / 1_048_576
+        if abs(m - round(m)) < 0.05:
+            return f"{int(round(m))}M"
+        return f"{tokens / 1_000_000:.1f}M"
+    if tokens >= 1024:
+        k = tokens / 1024
+        if abs(k - round(k)) < 0.05:
+            return f"{int(round(k))}K"
+        return f"{tokens:,}"
+    return f"{tokens:,}"
+
+
 def _infer_layer_schedule(
     num_layers: int,
     cfg: dict[str, Any],
@@ -409,9 +432,14 @@ def _infer_layer_schedule(
     is_moe: bool,
     global_every_n: int | None = None,
 ) -> list[dict[str, Any]]:
-    raw_types = cfg.get("layer_types")
+    raw_types = cfg.get("layer_types") or cfg.get("layers_block_type")
+    hybrid_pattern = str(cfg.get("hybrid_override_pattern") or "").strip()
+    attn_layer_idx = set(cfg.get("attn_layer_idx") or []) if isinstance(cfg.get("attn_layer_idx"), list) else None
+    attn_period = cfg.get("attn_layer_period")
+    attn_offset = int(cfg.get("attn_layer_offset") or 0)
     schedule: list[dict[str, Any]] = []
     for idx in range(num_layers):
+        ffn_override: str | None = None
         if isinstance(raw_types, list) and idx < len(raw_types):
             lt = str(raw_types[idx]).lower()
             if "kda" in lt:
@@ -420,14 +448,34 @@ def _infer_layer_schedule(
                 attn = "deltanet"
             elif "delta" in lt or "linear_attention" in lt:
                 attn = "delta"
-            elif "sliding" in lt or "local" in lt:
+            elif "sliding" in lt or "local" in lt or "chunked" in lt:
                 attn = "sliding"
             elif "mamba" in lt or "ssm" in lt:
                 attn = "ssm"
             elif "sparse" in lt or "msa" in lt:
                 attn = "sparse"
+            elif "mlp" in lt:
+                attn = "mlp"
             else:
                 attn = "full"
+        elif hybrid_pattern and idx < len(hybrid_pattern):
+            ch = hybrid_pattern[idx]
+            if ch == "M":
+                attn = "ssm"
+                ffn_override = "none"
+            elif ch == "*":
+                attn = "full"
+                ffn_override = "none"
+            elif ch == "E":
+                attn = "mlp"
+                ffn_override = "moe"
+            else:
+                attn = "mlp"
+                ffn_override = "dense"
+        elif attn_layer_idx is not None and isinstance(cfg.get("ssm_cfg"), dict):
+            attn = "full" if idx in attn_layer_idx else "ssm"
+        elif isinstance(attn_period, (int, float)) and int(attn_period) > 1 and ("jamba" in model_type or "zamba" in model_type or "mamba" in model_type):
+            attn = "full" if ((idx - attn_offset) % int(attn_period) == 0) else "ssm"
         elif global_every_n and global_every_n > 1:
             attn = "full" if ((idx + 1) % global_every_n == 0) else "sliding"
         elif sliding_window and ("gemma2" in model_type or "gemma3" in model_type):
@@ -440,7 +488,10 @@ def _infer_layer_schedule(
         kv = "shared" if (num_kv_shared > 0 and idx >= num_layers - num_kv_shared) else (
             "producer" if num_kv_shared > 0 else "none"
         )
-        ffn_kind = "dense" if (not is_moe or idx < first_k_dense) else "moe"
+        if ffn_override is not None:
+            ffn_kind = ffn_override
+        else:
+            ffn_kind = "dense" if (not is_moe or idx < first_k_dense) else "moe"
         entry: dict[str, Any] = {
             "layer": idx,
             "attention": attn,
@@ -753,6 +804,16 @@ def _attach_audio_encoder(
     return a_proj, t_audio, meta
 
 
+def _pick_mamba(raw_config: dict[str, Any], ssm_cfg: dict[str, Any], *keys: str, default: Any = None) -> tuple[Any, str | None]:
+    val, key = _pick(raw_config, *keys, default=None)
+    if val is not None:
+        return val, key
+    val, key = _pick(ssm_cfg, *keys, default=None)
+    if val is not None:
+        return val, f"ssm_cfg.{key}"
+    return default, None
+
+
 def _build_mamba_skeleton(
     repo_id: str,
     raw_config: dict[str, Any],
@@ -763,26 +824,48 @@ def _build_mamba_skeleton(
     hf_weight_keys: list[str] | None,
     files_read: list[str] | None,
 ) -> dict[str, Any]:
-    model_type = str(raw_config.get("model_type") or "mamba2").lower()
+    ssm_cfg = raw_config.get("ssm_cfg") if isinstance(raw_config.get("ssm_cfg"), dict) else {}
+    ssm_layer = str(ssm_cfg.get("layer") or "").lower()
+    raw_model_type = str(raw_config.get("model_type") or "").lower()
     architectures = raw_config.get("architectures") or []
-    arch_name = str(architectures[0]) if isinstance(architectures, list) and architectures else model_type
-    is_mamba2 = "mamba2" in model_type or "mamba2" in arch_name.lower() or "num_heads" in raw_config or "head_dim" in raw_config
+    raw_arch = str(architectures[0]) if isinstance(architectures, list) and architectures else ""
 
-    hidden_size = int(_pick(raw_config, "hidden_size", "d_model", default=2048)[0] or 2048)
-    num_layers = int(_pick(raw_config, "num_hidden_layers", "n_layer", "num_layers", default=24)[0] or 24)
-    vocab_size = int(_pick(raw_config, "vocab_size", "padded_vocab_size", default=50288)[0] or 50288)
-    expand = int(_pick(raw_config, "expand", default=2)[0] or 2)
-    d_inner = int(_pick(raw_config, "intermediate_size", "d_inner", default=hidden_size * expand)[0] or (hidden_size * expand))
-    d_state = int(_pick(raw_config, "state_size", "d_state", default=128 if is_mamba2 else 16)[0] or (128 if is_mamba2 else 16))
-    d_conv = int(_pick(raw_config, "conv_kernel", "d_conv", default=4)[0] or 4)
-    n_groups = int(_pick(raw_config, "n_groups", default=1)[0] or 1)
-    head_dim = int(_pick(raw_config, "head_dim", default=64)[0] or 64) if is_mamba2 else 1
-    n_heads = int(_pick(raw_config, "num_heads", default=max(1, d_inner // head_dim))[0] or max(1, d_inner // head_dim)) if is_mamba2 else d_inner
+    is_mamba2 = (
+        "mamba2" in raw_model_type
+        or "mamba2" in raw_arch.lower()
+        or "mamba2" in ssm_layer
+        or "mamba2" in repo_id.lower()
+        or any(k in raw_config for k in ("num_heads", "n_heads", "head_dim", "headdim", "n_groups", "ngroups"))
+        or any(k in ssm_cfg for k in ("num_heads", "n_heads", "head_dim", "headdim", "n_groups", "ngroups"))
+    )
+    model_type = raw_model_type or ("mamba2" if is_mamba2 else "mamba")
+    arch_name = raw_arch or ("Mamba2ForCausalLM" if is_mamba2 else "MambaForCausalLM")
+
+    hidden_size = int(_pick_mamba(raw_config, ssm_cfg, "hidden_size", "d_model", "model_dim", default=2048)[0] or 2048)
+    num_layers = int(_pick_mamba(raw_config, ssm_cfg, "num_hidden_layers", "n_layer", "num_layers", "n_layers", default=24)[0] or 24)
+    vocab_raw = int(_pick_mamba(raw_config, ssm_cfg, "vocab_size", "padded_vocab_size", default=50288)[0] or 50288)
+    pad_mult = int(raw_config.get("pad_vocab_size_multiple") or 0)
+    if pad_mult > 1 and vocab_raw % pad_mult != 0:
+        vocab_size = ((vocab_raw + pad_mult - 1) // pad_mult) * pad_mult
+    else:
+        vocab_size = vocab_raw
+    expand = int(_pick_mamba(raw_config, ssm_cfg, "expand", "expand_factor", default=2)[0] or 2)
+    raw_inner = _pick_mamba(raw_config, ssm_cfg, "intermediate_size", "d_inner", default=None)[0]
+    d_inner = int(raw_inner) if isinstance(raw_inner, (int, float)) and int(raw_inner) > 0 else (hidden_size * expand)
+    d_state = int(_pick_mamba(raw_config, ssm_cfg, "state_size", "d_state", "ssm_state_size", default=128 if is_mamba2 else 16)[0] or (128 if is_mamba2 else 16))
+    d_conv = int(_pick_mamba(raw_config, ssm_cfg, "conv_kernel", "d_conv", "conv_kernel_size", default=4)[0] or 4)
+    n_groups = max(1, int(_pick_mamba(raw_config, ssm_cfg, "n_groups", "ngroups", "mamba_n_groups", default=1)[0] or 1))
+    head_dim = max(1, int(_pick_mamba(raw_config, ssm_cfg, "head_dim", "headdim", "mamba_head_dim", default=64)[0] or 64)) if is_mamba2 else 1
     if is_mamba2:
+        raw_n_heads = _pick_mamba(raw_config, ssm_cfg, "num_heads", "n_heads", "mamba_num_heads", default=None)[0]
+        n_heads = int(raw_n_heads) if isinstance(raw_n_heads, (int, float)) and int(raw_n_heads) > 0 else max(1, d_inner // head_dim)
         d_inner = n_heads * head_dim
-    chunk_size = int(_pick(raw_config, "chunk_size", default=256)[0] or 256)
-    norm_eps = float(_pick(raw_config, "layer_norm_epsilon", "rms_norm_eps", default=1e-5)[0] or 1e-5)
-    tie_embeddings = bool(raw_config.get("tie_word_embeddings", True))
+    else:
+        n_heads = d_inner
+    chunk_size = int(_pick_mamba(raw_config, ssm_cfg, "chunk_size", default=256)[0] or 256)
+    norm_eps = float(_pick_mamba(raw_config, ssm_cfg, "layer_norm_epsilon", "rms_norm_eps", "norm_epsilon", default=1e-5)[0] or 1e-5)
+    tie_raw, _ = _pick_mamba(raw_config, ssm_cfg, "tie_word_embeddings", "tie_embeddings", default=True)
+    tie_embeddings = bool(tie_raw)
 
     trace.append({
         "step": "Config",
@@ -923,6 +1006,16 @@ def _build_mamba_skeleton(
 
     schedule = [{"layer": i, "attention": "ssm", "kv": "none", "engram": False} for i in range(num_layers)]
     variants = [{"layer": 0, "label": "Mamba-2 SSM" if is_mamba2 else "Mamba SSM"}]
+    mamba_card_lines = [
+        f"{num_layers} SSM layers · hidden {hidden_size:,} · expand {expand}× ({d_inner:,})",
+        (
+            f"{n_heads} SSD heads × {head_dim} dim · state size N = {d_state}"
+            if is_mamba2
+            else f"Selective S6 · state size N = {d_state} · conv k = {d_conv}"
+        ),
+        f"Causal Conv1D (k={d_conv}) → {'SSD scan → Gated RMSNorm' if is_mamba2 else 'Selective scan → Gate × Z'}",
+        f"O(T) sequence scaling · vocab {vocab_size:,} · no KV cache",
+    ]
     skeleton = {
         "schema_version": "0.1.0",
         "format": "llm-dataflow-skeleton",
@@ -938,6 +1031,7 @@ def _build_mamba_skeleton(
                 "state_size": d_state,
                 "expand": expand,
                 "conv_kernel": d_conv,
+                "chunk_size": chunk_size,
                 "vocab_size": vocab_size,
                 **({"num_heads": n_heads, "head_dim": head_dim, "n_groups": n_groups} if is_mamba2 else {}),
             },
@@ -946,7 +1040,12 @@ def _build_mamba_skeleton(
             "layer_schedule": schedule,
             "layer_details": {"0": {"attention": "ssm", "kv": "none", "engram": False}},
             "layer_map_title": f"{num_layers}-layer forward order",
-            "layer_map_subtitle": " · ".join(motifs[:3]),
+            "layer_map_subtitle": (
+                "Pure State Space Duality (SSD) · O(T) linear recurrence · no attention or KV cache"
+                if is_mamba2
+                else " · ".join(motifs[:3])
+            ),
+            "card_lines": mamba_card_lines,
             "precision": str(raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
             "sequence_length": T,
@@ -1042,6 +1141,11 @@ def _build_vit_skeleton(
             "layer_details": {"0": {"attention": "encoder", "kv": "none", "engram": False}},
             "layer_map_title": f"{v_layers}-layer ViT encoder",
             "layer_map_subtitle": " · ".join(motifs),
+            "card_lines": [
+                f"{v_layers} ViT layers · hidden {v_hidden:,} · {vmeta['vision_num_heads']} heads",
+                f"Patch size {vmeta['vision_patch_size']}×{vmeta['vision_patch_size']} · MLP {vmeta['vision_intermediate_size']:,}",
+                f"Bidirectional self-attention · Global pool → head ({out_dim:,})",
+            ],
             "precision": str(raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
             "sequence_length": n_patches,
@@ -1196,6 +1300,11 @@ def _build_encoder_only_skeleton(
             "layer_details": {"0": {"attention": "encoder", "kv": "none", "engram": False}},
             "layer_map_title": f"{num_layers}-layer bidirectional encoder",
             "layer_map_subtitle": " · ".join(motifs[:3]),
+            "card_lines": [
+                f"{num_layers} bidirectional encoder layers · {num_heads} heads",
+                f"hidden {hidden_size:,} · FFN {intermediate_size:,} ({act_label})",
+                f"LayerNorm · max pos {max_pos:,} · vocab {vocab_size:,}",
+            ],
             "precision": str(raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
             "sequence_length": T,
@@ -1483,6 +1592,15 @@ def _build_encoder_decoder_skeleton(
             },
             "layer_map_title": f"{enc_layers} enc + {dec_layers} dec forward order",
             "layer_map_subtitle": " · ".join(motifs[:3]),
+            "card_lines": [
+                f"{enc_layers} encoder + {dec_layers} cross-attn decoder layers · d_model {hidden_size:,}",
+                f"{enc_heads} enc / {dec_heads} dec heads · FFN {ffn_dim:,} ({act_label})",
+                (
+                    f"Log-Mel Conv1D frontend ({mel_bins} bins) · vocab {vocab_size:,}"
+                    if is_whisper
+                    else f"{'RMSNorm' if is_t5 else 'LayerNorm'} · vocab {vocab_size:,}"
+                ),
+            ],
             "precision": str(raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
             "sequence_length": T,
@@ -1532,9 +1650,33 @@ def build_skeleton_from_hf_data(
     top_archs = raw_config.get("architectures") or []
     top_arch_str = " ".join(str(a).lower() for a in top_archs) if isinstance(top_archs, list) else ""
     has_text_sub = isinstance(raw_config.get("text_config"), dict) or isinstance(raw_config.get("llm_config"), dict)
+    has_attn_heads = any(
+        raw_config.get(k) is not None
+        for k in ("num_attention_heads", "n_head", "attention_heads", "encoder_attention_heads")
+    )
+    has_hybrid_attn = bool(
+        raw_config.get("hybrid_override_pattern")
+        or raw_config.get("layers_block_type")
+        or (isinstance(raw_config.get("attn_layer_idx"), list) and len(raw_config["attn_layer_idx"]) > 0)
+        or (isinstance(raw_config.get("attn_layer_period"), (int, float)) and int(raw_config["attn_layer_period"]) > 0)
+    )
+    is_pure_mamba = (
+        not has_hybrid_attn
+        and (
+            top_type in MAMBA_TYPES
+            or ("mamba" in top_type and not has_attn_heads)
+            or "mambafor" in top_arch_str
+            or (isinstance(raw_config.get("ssm_cfg"), dict) and not has_attn_heads)
+            or (
+                not has_attn_heads
+                and not has_text_sub
+                and (raw_config.get("state_size") is not None or raw_config.get("d_state") is not None)
+            )
+        )
+    )
 
     # Dispatch non-decoder-LLM architectures first
-    if top_type in MAMBA_TYPES or "mamba" in top_type or "mambafor" in top_arch_str:
+    if is_pure_mamba:
         return _build_mamba_skeleton(
             repo_id, raw_config, revision, seq_len, trace, hf_weight_shapes, hf_weight_keys, files_read
         )
@@ -1766,6 +1908,22 @@ def build_skeleton_from_hf_data(
         ckpt_inferred_fields["moe_intermediate_size"] = f"{moe_inter} (from `{ckpt_info['matched_examples'].get('moe_intermediate_size', 'experts')}`)"
         ckpt_inferred_notes.append(f"expert width {moe_inter:,}")
 
+    use_gated_residual = bool(
+        cfg.get("gated_residual")
+        or cfg.get("use_gated_residual")
+        or cfg.get("residual_gate")
+        or "ergo" in model_type
+        or "ergo" in arch_name.lower()
+        or ckpt_info.get("has_residual_gate")
+    )
+    if ckpt_info.get("has_residual_gate"):
+        ckpt_inferred_fields["gated_residual"] = f"True (from `{ckpt_info['matched_examples'].get('gated_residual', 'residual_gate')}`)"
+        ckpt_inferred_notes.append("gated residuals")
+    shared_is_gated = gated_mlp and not (
+        ("ergo" in model_type or "ergo" in arch_name.lower())
+        and not ckpt_info.get("has_shared_gate")
+    )
+
     is_moe = num_experts > 1
     if is_moe:
         if isinstance(experts_per_tok_raw, (int, float)) and int(experts_per_tok_raw) > 0:
@@ -1859,6 +2017,8 @@ def build_skeleton_from_hf_data(
         motifs.append("RoPE" if uses_rope else "Learned positional embeddings")
     if qk_norm:
         motifs.append("Per-head QK-RMSNorm")
+    if use_gated_residual:
+        motifs.append("Gated residuals")
     if sandwich_norm:
         motifs.append("Pre+Post sandwich RMSNorm")
     if q_lora_rank or kv_lora_rank:
@@ -1916,32 +2076,57 @@ def build_skeleton_from_hf_data(
             if sig in seen_sigs:
                 continue
             seen_sigs.add(sig)
-            v_idx = len(variants)
-            parts = []
-            if entry["kv"] == "shared":
-                parts.append("Q-only")
+            src_idx = entry["layer"]
             attn_kind = entry["attention"]
-            if attn_kind == "sliding":
-                parts.append(f"SWA-{sliding_window}" if (sliding_window and global_every_n) else "Sliding")
-            elif attn_kind == "kda":
-                parts.append("KDA Linear")
-            elif attn_kind in ("deltanet", "delta"):
-                parts.append("DeltaNet")
-            elif attn_kind == "ssm":
-                parts.append("SSM")
-            elif attn_kind == "sparse":
-                parts.append("Sparse")
+            ffn_kind = entry["ffn"]
+            parts: list[str] = []
+            if is_moe and ffn_kind == "dense" and first_k_dense > 0 and src_idx < first_k_dense:
+                dense_tag = "L1 · Dense" if first_k_dense == 1 else f"L1–L{first_k_dense} · Dense"
+                if attn_kind == "sliding":
+                    attn_tag = f"SWA-{sliding_window} RoPE" if (sliding_window and uses_rope) else (f"SWA-{sliding_window}" if sliding_window else "Sliding")
+                elif attn_kind == "kda":
+                    attn_tag = "KDA Linear"
+                elif attn_kind in ("deltanet", "delta"):
+                    attn_tag = "DeltaNet"
+                elif attn_kind == "ssm":
+                    attn_tag = "Mamba-2 SSM"
+                else:
+                    attn_tag = "Global NoPE" if global_nope else "Full"
+                label = f"{dense_tag}\n{attn_tag}"
             else:
-                parts.append("Global NoPE" if global_nope else "Full")
-            if is_moe:
-                parts.append("MoE" if entry["ffn"] == "moe" else "Dense")
+                if entry["kv"] == "shared":
+                    parts.append("Q-only")
+                if attn_kind == "sliding":
+                    parts.append(f"SWA-{sliding_window}" if (sliding_window and (global_every_n or is_moe)) else "Sliding")
+                elif attn_kind == "kda":
+                    parts.append("KDA Linear")
+                elif attn_kind in ("deltanet", "delta"):
+                    parts.append("DeltaNet")
+                elif attn_kind == "ssm":
+                    parts.append("Mamba-2 SSM")
+                elif attn_kind == "sparse":
+                    parts.append("Sparse")
+                elif attn_kind == "mlp":
+                    parts.append("MLP" if ffn_kind != "moe" else "MoE FFN")
+                else:
+                    parts.append("Global NoPE" if global_nope else "Full")
+                if is_moe and ffn_kind == "moe" and attn_kind != "mlp":
+                    parts.append(f"{num_experts} {act_label} MoE" if act_op == "relu2" else f"{num_experts} MoE")
+                elif is_moe and ffn_kind == "dense":
+                    parts.append("Dense")
+                if len(parts) > 1:
+                    label = "\n".join(parts)
+                elif attn_kind in ("ssm", "kda", "deltanet", "delta", "mlp"):
+                    label = parts[0]
+                else:
+                    label = f"{parts[0]} attention"
             variants.append({
-                "layer": v_idx,
-                "source_layer": entry["layer"],
-                "label": "\n".join(parts) if len(parts) > 1 else f"{parts[0]} attention",
-                "attention": entry["attention"],
+                "layer": src_idx,
+                "source_layer": src_idx,
+                "label": label,
+                "attention": attn_kind,
                 "kv": entry["kv"],
-                "ffn": entry["ffn"],
+                "ffn": ffn_kind,
                 "engram": False,
             })
 
@@ -2011,14 +2196,18 @@ def build_skeleton_from_hf_data(
     prev_out_tensor: str | None = None
     last_tensor = stream_start
 
-    for v in variants:
+    for v_pos, v in enumerate(variants):
         layer = v["layer"]
         source_layer = v.get("source_layer", layer)
         prefix = f"L{layer}"
-        is_sliding = v["attention"] == "sliding"
+        attn_kind = v["attention"]
+        is_sliding = attn_kind == "sliding"
+        is_ssm_layer = attn_kind == "ssm"
+        is_mlp_only = attn_kind == "mlp"
         is_shared_kv = v["kv"] == "shared"
         is_moe_layer = v["ffn"] == "moe"
-        layer_uses_rope = uses_rope and not (global_nope and v["attention"] == "full")
+        has_ffn = v["ffn"] != "none"
+        layer_uses_rope = uses_rope and not (global_nope and attn_kind == "full")
         layer_dense_inter = (
             dense_intermediate_size
             if (not is_moe_layer and (is_moe or source_layer < first_k_dense or dense_inter_raw is not None))
@@ -2027,12 +2216,16 @@ def build_skeleton_from_hf_data(
         hdim = head_dim if is_sliding else global_head_dim
         q_dim = num_heads * hdim
         kv_dim = num_kv_heads * hdim
+        res_op = "gated_residual" if use_gated_residual else "residual_add"
+        res_attn_label = "Gated residual" if use_gated_residual else "Attn residual"
+        res_ffn_label = "Gated residual" if use_gated_residual else "FFN residual"
 
-        if layer == 0:
+        if v_pos == 0:
             residual_id = stream_start
         else:
-            residual_id = b.add_tensor(f"{prefix}.input", [T, hidden_size], "input", f"{v['label']} residual input")
-            b.node(f"{prefix}.input_node", "input", f"{v['label']} residual in", [], residual_id, "attention", layer, {})
+            in_sec = "ssm" if is_ssm_layer else ("mlp" if is_mlp_only else "attention")
+            residual_id = b.add_tensor(f"{prefix}.input", [T, hidden_size], "input", f"{v['label'].replace(chr(10), ' ')} residual input")
+            b.node(f"{prefix}.input_node", "input", f"{v['label'].replace(chr(10), ' ')} residual in", [], residual_id, in_sec, layer, {})
             if prev_out_node and prev_out_tensor:
                 b.edges.append({
                     "from": prev_out_node,
@@ -2042,194 +2235,267 @@ def build_skeleton_from_hf_data(
                     "representative": use_representative,
                 })
 
-        pre_attn = b.norm(
-            f"{prefix}.pre_attn_norm",
-            norm_op,
-            f"Pre-attn {'RMSNorm' if use_rmsnorm else 'LayerNorm'}",
-            residual_id,
-            hidden_size,
-            f"model.layers.{layer}.input_layernorm.weight",
-            "attention",
-            layer,
-            f"{prefix}.pre_attn",
-            epsilon=norm_eps,
-        )
+        if is_ssm_layer:
+            # Hybrid Mamba-2 SSD layer (e.g., Nemotron-H / Jamba)
+            m_expand = int(_pick(cfg, "mamba_expand", "expand", default=2)[0] or 2)
+            m_d_state = int(_pick(cfg, "ssm_state_size", "mamba_d_state", "state_size", "d_state", default=128)[0] or 128)
+            m_d_conv = int(_pick(cfg, "mamba_d_conv", "conv_kernel", "d_conv", default=4)[0] or 4)
+            m_n_groups = max(1, int(_pick(cfg, "n_groups", "mamba_n_groups", "ngroups", default=8)[0] or 8))
+            m_head_dim = max(1, int(_pick(cfg, "mamba_head_dim", "headdim", default=64)[0] or 64))
+            m_raw_heads = _pick(cfg, "mamba_num_heads", "mamba_n_heads", default=None)[0]
+            m_n_heads = int(m_raw_heads) if isinstance(m_raw_heads, (int, float)) and int(m_raw_heads) > 0 else max(1, (hidden_size * m_expand) // m_head_dim)
+            m_d_inner = m_n_heads * m_head_dim
+            m_conv_dim = m_d_inner + 2 * m_n_groups * m_d_state
+            m_in_proj_dim = m_d_inner + m_conv_dim + m_n_heads
 
-        if q_lora_rank > 0:
-            q_a = b.linear(
-                f"{prefix}.q_a_proj", "Q down-projection", pre_attn, q_lora_rank, hidden_size,
-                f"model.layers.{layer}.self_attn.q_a_proj.weight", "attention", layer, f"{prefix}.q_a"
+            ssm_norm = b.norm(
+                f"{prefix}.norm", norm_op, "Pre-SSM RMSNorm", residual_id, hidden_size,
+                f"backbone.layers.{layer}.norm.weight", "ssm", layer, f"{prefix}.norm_out", epsilon=norm_eps,
             )
-            q_a_n = b.norm(
-                f"{prefix}.q_a_norm", norm_op, "Q latent RMSNorm", q_a, q_lora_rank,
-                f"model.layers.{layer}.self_attn.q_a_layernorm.weight", "attention", layer, f"{prefix}.q_a_norm",
+            zxbcdt = b.linear(
+                f"{prefix}.in_proj", "SSM in projection", ssm_norm, m_in_proj_dim, hidden_size,
+                f"backbone.layers.{layer}.mixer.in_proj.weight", "ssm", layer, f"{prefix}.zxbcdt",
+            )
+            z_t = b.add_tensor(f"{prefix}.z", [T, m_d_inner], "activation", "Gate Z")
+            b.node(f"{prefix}.z_slice", "slice", "Z gate slice", [zxbcdt], z_t, "ssm", layer, {"start": 0, "stop": m_d_inner})
+            xbc_t = b.add_tensor(f"{prefix}.xbc", [T, m_conv_dim], "activation", "X, B, C stream")
+            b.node(f"{prefix}.xbc_slice", "slice", "X/B/C slice", [zxbcdt], xbc_t, "ssm", layer, {"start": m_d_inner, "stop": m_d_inner + m_conv_dim})
+            dt_t = b.add_tensor(f"{prefix}.dt", [T, m_n_heads], "activation", "Step size Δt")
+            b.node(f"{prefix}.dt_slice", "slice", "Δt slice", [zxbcdt], dt_t, "ssm", layer, {"start": m_d_inner + m_conv_dim, "stop": m_in_proj_dim})
+            conv_w = b.param(f"backbone.layers.{layer}.mixer.conv1d.weight", [m_conv_dim, 1, m_d_conv])
+            xbc_conv = b.add_tensor(f"{prefix}.xbc_conv", [T, m_conv_dim], "activation", "Causal Conv1D")
+            b.node(f"{prefix}.conv1d", "conv1d", "Causal Conv1D", [xbc_t], xbc_conv, "ssm", layer, {
+                "weight": conv_w, "kernel_size": m_d_conv, "groups": m_conv_dim, "stride": 1, "padding": m_d_conv - 1, "causal": True,
+            })
+            xbc_act = b.add_tensor(f"{prefix}.xbc_silu", [T, m_conv_dim], "activation", "SiLU(Conv1D)")
+            b.node(f"{prefix}.conv_silu", "silu", "SiLU", [xbc_conv], xbc_act, "ssm", layer, {})
+            x_ssm = b.add_tensor(f"{prefix}.x", [T, m_d_inner], "activation", "SSM input X")
+            b.node(f"{prefix}.x_slice", "slice", "X slice", [xbc_act], x_ssm, "ssm", layer, {"start": 0, "stop": m_d_inner})
+            b_ssm = b.add_tensor(f"{prefix}.b", [T, m_n_groups * m_d_state], "activation", "SSM B")
+            b.node(f"{prefix}.b_slice", "slice", "B slice", [xbc_act], b_ssm, "ssm", layer, {"start": m_d_inner, "stop": m_d_inner + m_n_groups * m_d_state})
+            c_ssm = b.add_tensor(f"{prefix}.c", [T, m_n_groups * m_d_state], "activation", "SSM C")
+            b.node(f"{prefix}.c_slice", "slice", "C slice", [xbc_act], c_ssm, "ssm", layer, {"start": m_d_inner + m_n_groups * m_d_state, "stop": m_conv_dim})
+            a_log = b.param(f"backbone.layers.{layer}.mixer.A_log", [m_n_heads])
+            y_ssm = b.add_tensor(f"{prefix}.ssm_y", [T, m_d_inner], "activation", "SSD scan output Y")
+            b.node(f"{prefix}.ssm_scan", "ssm_scan", "SSD selective scan", [x_ssm, b_ssm, c_ssm, dt_t], y_ssm, "ssm", layer, {
+                "weight": a_log, "n_heads": m_n_heads, "head_dim": m_head_dim, "d_state": m_d_state, "n_groups": m_n_groups, "chunk_size": 256,
+            })
+            z_act = b.add_tensor(f"{prefix}.z_silu", [T, m_d_inner], "activation", "SiLU(Z)")
+            b.node(f"{prefix}.z_silu_op", "silu", "Gate SiLU", [z_t], z_act, "ssm", layer, {})
+            gated_y = b.add_tensor(f"{prefix}.gated", [T, m_d_inner], "activation", "Y × SiLU(Z)")
+            b.node(f"{prefix}.gate_mul", "multiply", "Gated Y × Z", [y_ssm, z_act], gated_y, "ssm", layer, {})
+            normed_y = b.norm(
+                f"{prefix}.gated_norm", "rmsnorm", "Gated RMSNorm", gated_y, m_d_inner,
+                f"backbone.layers.{layer}.mixer.norm.weight", "ssm", layer, f"{prefix}.gated_norm_out", epsilon=norm_eps,
+            )
+            ssm_out = b.linear(
+                f"{prefix}.out_proj", "SSM out projection", normed_y, hidden_size, m_d_inner,
+                f"backbone.layers.{layer}.mixer.out_proj.weight", "ssm", layer, f"{prefix}.out",
+            )
+            mid_stream = b.add_tensor(f"{prefix}.ssm_residual", [T, hidden_size], "activation", "SSM block residual")
+            b.node(f"{prefix}.ssm_residual_add", res_op, "SSM residual", [residual_id, ssm_out], mid_stream, "ssm", layer, {})
+            if not has_ffn:
+                prev_out_node = f"{prefix}.ssm_residual_add"
+                prev_out_tensor = mid_stream
+                last_tensor = mid_stream
+                continue
+        elif is_mlp_only:
+            mid_stream = residual_id
+        else:
+            pre_attn = b.norm(
+                f"{prefix}.pre_attn_norm",
+                norm_op,
+                f"Pre-attn {'RMSNorm' if use_rmsnorm else 'LayerNorm'}",
+                residual_id,
+                hidden_size,
+                f"model.layers.{layer}.input_layernorm.weight",
+                "attention",
+                layer,
+                f"{prefix}.pre_attn",
                 epsilon=norm_eps,
             )
-            q = b.linear(
-                f"{prefix}.q_proj", "Q up-projection", q_a_n, q_dim, q_lora_rank,
-                f"model.layers.{layer}.self_attn.q_b_proj.weight", "attention", layer, f"{prefix}.q"
-            )
-        else:
-            q = b.linear(
-                f"{prefix}.q_proj", "Q projection", pre_attn, q_dim, hidden_size,
-                f"model.layers.{layer}.self_attn.q_proj.weight", "attention", layer, f"{prefix}.q"
-            )
 
-        q_heads = b.add_tensor(f"{prefix}.q_heads", [num_heads, T, hdim], "activation", "Q heads")
-        b.node(f"{prefix}.q_reshape", "reshape_heads", "Q heads", [q], q_heads, "attention", layer, {
-            "heads": num_heads, "head_dim": hdim,
-        })
-        q_cur = q_heads
-        if qk_norm:
-            q_cur = b.norm(
-                f"{prefix}.q_norm", norm_op, "Q RMSNorm", q_cur, hdim,
-                f"model.layers.{layer}.self_attn.q_norm.weight", "attention", layer, f"{prefix}.q_norm",
-                epsilon=norm_eps, extra_attrs={"heads": num_heads, "head_dim": hdim},
-            )
-        if layer_uses_rope:
-            q_rot = b.add_tensor(f"{prefix}.q_rope", [num_heads, T, hdim], "activation", "Q after RoPE")
-            b.node(f"{prefix}.q_rope_op", "rope", "Q RoPE", [q_cur], q_rot, "attention", layer, {
-                "theta": rope_theta, "heads": num_heads, "head_dim": hdim,
-            })
-            q_cur = q_rot
-
-        if is_shared_kv and v["attention"] in producer_kv_nodes:
-            k_heads = b.add_tensor(f"{prefix}.k_cache", [num_kv_heads, T, hdim], "input", "Shared K")
-            v_heads = b.add_tensor(f"{prefix}.v_cache", [num_kv_heads, T, hdim], "input", "Shared V")
-            b.node(f"{prefix}.k_read", "cache_read", "Shared K", [], k_heads, "attention", layer, {
-                "heads": num_kv_heads, "head_axis": 0, "head_dim": hdim,
-            })
-            b.node(f"{prefix}.v_read", "cache_read", "Shared V", [], v_heads, "attention", layer, {
-                "heads": num_kv_heads, "head_axis": 0, "head_dim": hdim,
-            })
-            k_src_node, k_src_tensor, v_src_node, v_src_tensor = producer_kv_nodes[v["attention"]]
-            b.edges.append({
-                "from": k_src_node, "to": f"{prefix}.k_read", "tensor": k_src_tensor,
-                "kind": "shared_kv", "representative": True,
-            })
-            b.edges.append({
-                "from": v_src_node, "to": f"{prefix}.v_read", "tensor": v_src_tensor,
-                "kind": "shared_kv", "representative": True,
-            })
-            k_cur, v_cur = k_heads, v_heads
-        else:
-            if kv_lora_rank > 0:
-                kv_a = b.linear(
-                    f"{prefix}.kv_a_proj", "KV down-projection", pre_attn, kv_lora_rank, hidden_size,
-                    f"model.layers.{layer}.self_attn.kv_a_proj.weight", "attention", layer, f"{prefix}.kv_a"
+            if q_lora_rank > 0:
+                q_a = b.linear(
+                    f"{prefix}.wq_a", "Q down-projection", pre_attn, q_lora_rank, hidden_size,
+                    f"model.layers.{layer}.self_attn.q_a_proj.weight", "attention", layer, f"{prefix}.q_a"
                 )
-                kv_a_n = b.norm(
-                    f"{prefix}.kv_a_norm", norm_op, "KV latent RMSNorm", kv_a, kv_lora_rank,
-                    f"model.layers.{layer}.self_attn.kv_a_layernorm.weight", "attention", layer, f"{prefix}.kv_a_norm",
+                q_a_n = b.norm(
+                    f"{prefix}.q_norm_a", norm_op, "Q latent RMSNorm", q_a, q_lora_rank,
+                    f"model.layers.{layer}.self_attn.q_a_layernorm.weight", "attention", layer, f"{prefix}.q_a_norm",
                     epsilon=norm_eps,
                 )
-                k_flat = b.linear(
-                    f"{prefix}.k_proj", "K up-projection", kv_a_n, kv_dim, kv_lora_rank,
-                    f"model.layers.{layer}.self_attn.k_b_proj.weight", "attention", layer, f"{prefix}.k"
-                )
-                v_flat = b.linear(
-                    f"{prefix}.v_proj", "V up-projection", kv_a_n, kv_dim, kv_lora_rank,
-                    f"model.layers.{layer}.self_attn.v_b_proj.weight", "attention", layer, f"{prefix}.v"
+                q = b.linear(
+                    f"{prefix}.q_proj", "Q up-projection", q_a_n, q_dim, q_lora_rank,
+                    f"model.layers.{layer}.self_attn.q_b_proj.weight", "attention", layer, f"{prefix}.q"
                 )
             else:
-                k_flat = b.linear(
-                    f"{prefix}.k_proj", "K projection", pre_attn, kv_dim, hidden_size,
-                    f"model.layers.{layer}.self_attn.k_proj.weight", "attention", layer, f"{prefix}.k"
+                q = b.linear(
+                    f"{prefix}.q_proj", "Q projection", pre_attn, q_dim, hidden_size,
+                    f"model.layers.{layer}.self_attn.q_proj.weight", "attention", layer, f"{prefix}.q"
                 )
-                v_flat = b.linear(
-                    f"{prefix}.v_proj", "V projection", pre_attn, kv_dim, hidden_size,
-                    f"model.layers.{layer}.self_attn.v_proj.weight", "attention", layer, f"{prefix}.v"
-                )
-            k_h = b.add_tensor(f"{prefix}.k_heads", [num_kv_heads, T, hdim], "activation", "K heads")
-            v_h = b.add_tensor(f"{prefix}.v_heads", [num_kv_heads, T, hdim], "activation", "V heads")
-            b.node(f"{prefix}.k_reshape", "reshape_heads", "K heads", [k_flat], k_h, "attention", layer, {
-                "heads": num_kv_heads, "head_dim": hdim,
+
+            q_heads = b.add_tensor(f"{prefix}.q_heads", [num_heads, T, hdim], "activation", "Q heads")
+            b.node(f"{prefix}.q_reshape", "reshape_heads", "Q heads", [q], q_heads, "attention", layer, {
+                "heads": num_heads, "head_dim": hdim,
             })
-            b.node(f"{prefix}.v_reshape", "reshape_heads", "V heads", [v_flat], v_h, "attention", layer, {
-                "heads": num_kv_heads, "head_dim": hdim,
-            })
-            k_cur, v_cur = k_h, v_h
-            k_node_id, v_node_id = f"{prefix}.k_reshape", f"{prefix}.v_reshape"
+            q_cur = q_heads
             if qk_norm:
-                k_cur = b.norm(
-                    f"{prefix}.k_norm", norm_op, "K RMSNorm", k_cur, hdim,
-                    f"model.layers.{layer}.self_attn.k_norm.weight", "attention", layer, f"{prefix}.k_norm",
-                    epsilon=norm_eps, extra_attrs={"heads": num_kv_heads, "head_dim": hdim},
+                q_cur = b.norm(
+                    f"{prefix}.q_norm", norm_op, "Q RMSNorm", q_cur, hdim,
+                    f"model.layers.{layer}.self_attn.q_norm.weight", "attention", layer, f"{prefix}.q_norm",
+                    epsilon=norm_eps, extra_attrs={"heads": num_heads, "head_dim": hdim},
                 )
-                k_node_id = f"{prefix}.k_norm"
             if layer_uses_rope:
-                k_rot = b.add_tensor(f"{prefix}.k_rope", [num_kv_heads, T, hdim], "activation", "K after RoPE")
-                b.node(f"{prefix}.k_rope_op", "rope", "K RoPE", [k_cur], k_rot, "attention", layer, {
-                    "theta": rope_theta, "heads": num_kv_heads, "head_dim": hdim,
+                q_rot = b.add_tensor(f"{prefix}.q_rope", [num_heads, T, hdim], "activation", "Q after RoPE")
+                b.node(f"{prefix}.q_rope_op", "rope", "Q RoPE", [q_cur], q_rot, "attention", layer, {
+                    "theta": rope_theta, "heads": num_heads, "head_dim": hdim,
                 })
-                k_cur = k_rot
-                k_node_id = f"{prefix}.k_rope_op"
-            if v["kv"] == "producer":
-                producer_kv_nodes[v["attention"]] = (k_node_id, k_cur, v_node_id, v_cur)
+                q_cur = q_rot
 
-        if num_kv_heads < num_heads and num_heads % num_kv_heads == 0:
-            groups = num_heads // num_kv_heads
-            k_exp = b.add_tensor(f"{prefix}.k_expanded", [num_heads, T, hdim], "activation", "K repeated for GQA")
-            v_exp = b.add_tensor(f"{prefix}.v_expanded", [num_heads, T, hdim], "activation", "V repeated for GQA")
-            b.node(f"{prefix}.k_repeat", "repeat_kv", "Repeat K heads", [k_cur], k_exp, "attention", layer, {
-                "groups": groups, "heads": num_heads, "head_dim": hdim,
-            })
-            b.node(f"{prefix}.v_repeat", "repeat_kv", "Repeat V heads", [v_cur], v_exp, "attention", layer, {
-                "groups": groups, "heads": num_heads, "head_dim": hdim,
-            })
-            k_attn, v_attn = k_exp, v_exp
-        else:
-            k_attn, v_attn = k_cur, v_cur
+            if is_shared_kv and v["attention"] in producer_kv_nodes:
+                k_heads = b.add_tensor(f"{prefix}.k_cache", [num_kv_heads, T, hdim], "input", "Shared K")
+                v_heads = b.add_tensor(f"{prefix}.v_cache", [num_kv_heads, T, hdim], "input", "Shared V")
+                b.node(f"{prefix}.k_read", "cache_read", "Shared K", [], k_heads, "attention", layer, {
+                    "heads": num_kv_heads, "head_axis": 0, "head_dim": hdim,
+                })
+                b.node(f"{prefix}.v_read", "cache_read", "Shared V", [], v_heads, "attention", layer, {
+                    "heads": num_kv_heads, "head_axis": 0, "head_dim": hdim,
+                })
+                k_src_node, k_src_tensor, v_src_node, v_src_tensor = producer_kv_nodes[v["attention"]]
+                b.edges.append({
+                    "from": k_src_node, "to": f"{prefix}.k_read", "tensor": k_src_tensor,
+                    "kind": "shared_kv", "representative": True,
+                })
+                b.edges.append({
+                    "from": v_src_node, "to": f"{prefix}.v_read", "tensor": v_src_tensor,
+                    "kind": "shared_kv", "representative": True,
+                })
+                k_cur, v_cur = k_heads, v_heads
+            else:
+                if kv_lora_rank > 0:
+                    kv_a = b.linear(
+                        f"{prefix}.wkv_a", "KV down-projection", pre_attn, kv_lora_rank, hidden_size,
+                        f"model.layers.{layer}.self_attn.kv_a_proj.weight", "attention", layer, f"{prefix}.kv_a"
+                    )
+                    kv_a_n = b.norm(
+                        f"{prefix}.kv_norm", norm_op, "KV latent RMSNorm", kv_a, kv_lora_rank,
+                        f"model.layers.{layer}.self_attn.kv_a_layernorm.weight", "attention", layer, f"{prefix}.kv_a_norm",
+                        epsilon=norm_eps,
+                    )
+                    k_flat = b.linear(
+                        f"{prefix}.k_proj", "K up-projection", kv_a_n, kv_dim, kv_lora_rank,
+                        f"model.layers.{layer}.self_attn.k_b_proj.weight", "attention", layer, f"{prefix}.k"
+                    )
+                    v_flat = b.linear(
+                        f"{prefix}.v_proj", "V up-projection", kv_a_n, kv_dim, kv_lora_rank,
+                        f"model.layers.{layer}.self_attn.v_b_proj.weight", "attention", layer, f"{prefix}.v"
+                    )
+                else:
+                    k_flat = b.linear(
+                        f"{prefix}.k_proj", "K projection", pre_attn, kv_dim, hidden_size,
+                        f"model.layers.{layer}.self_attn.k_proj.weight", "attention", layer, f"{prefix}.k"
+                    )
+                    v_flat = b.linear(
+                        f"{prefix}.v_proj", "V projection", pre_attn, kv_dim, hidden_size,
+                        f"model.layers.{layer}.self_attn.v_proj.weight", "attention", layer, f"{prefix}.v"
+                    )
+                k_h = b.add_tensor(f"{prefix}.k_heads", [num_kv_heads, T, hdim], "activation", "K heads")
+                v_h = b.add_tensor(f"{prefix}.v_heads", [num_kv_heads, T, hdim], "activation", "V heads")
+                b.node(f"{prefix}.k_reshape", "reshape_heads", "K heads", [k_flat], k_h, "attention", layer, {
+                    "heads": num_kv_heads, "head_dim": hdim,
+                })
+                b.node(f"{prefix}.v_reshape", "reshape_heads", "V heads", [v_flat], v_h, "attention", layer, {
+                    "heads": num_kv_heads, "head_dim": hdim,
+                })
+                k_cur, v_cur = k_h, v_h
+                k_node_id, v_node_id = f"{prefix}.k_reshape", f"{prefix}.v_reshape"
+                if qk_norm:
+                    k_cur = b.norm(
+                        f"{prefix}.k_norm", norm_op, "K RMSNorm", k_cur, hdim,
+                        f"model.layers.{layer}.self_attn.k_norm.weight", "attention", layer, f"{prefix}.k_norm",
+                        epsilon=norm_eps, extra_attrs={"heads": num_kv_heads, "head_dim": hdim},
+                    )
+                    k_node_id = f"{prefix}.k_norm"
+                if layer_uses_rope:
+                    k_rot = b.add_tensor(f"{prefix}.k_rope", [num_kv_heads, T, hdim], "activation", "K after RoPE")
+                    b.node(f"{prefix}.k_rope_op", "rope", "K RoPE", [k_cur], k_rot, "attention", layer, {
+                        "theta": rope_theta, "heads": num_kv_heads, "head_dim": hdim,
+                    })
+                    k_cur = k_rot
+                    k_node_id = f"{prefix}.k_rope_op"
+                if v["kv"] == "producer":
+                    producer_kv_nodes[v["attention"]] = (k_node_id, k_cur, v_node_id, v_cur)
 
-        scores = b.add_tensor(f"{prefix}.scores", [num_heads, T, T], "activation", "QK scores")
-        b.node(f"{prefix}.qk_dot", "qk_dot", "QKᵀ", [q_cur, k_attn], scores, "attention", layer, {
-            "heads": num_heads, "head_dim": hdim,
-        })
-        scaled = b.add_tensor(f"{prefix}.scores_scaled", [num_heads, T, T], "activation", "Scaled scores")
-        b.node(f"{prefix}.scale", "scale", "Scale 1/√d", [scores], scaled, "attention", layer, {
-            "factor": 1.0 / (hdim ** 0.5), "head_dim": hdim, "heads": num_heads,
-        })
-        masked = b.add_tensor(f"{prefix}.scores_masked", [num_heads, T, T], "activation", "Masked scores")
-        b.node(
-            f"{prefix}.mask", "causal_mask",
-            "Sliding mask" if (is_sliding and sliding_window) else "Causal mask",
-            [scaled], masked, "attention", layer,
-            {"sliding_window": sliding_window if is_sliding else None, "heads": num_heads},
-        )
-        probs = b.add_tensor(f"{prefix}.probs", [num_heads, T, T], "activation", "Attention probabilities")
-        b.node(f"{prefix}.softmax", "softmax", "Attention softmax", [masked], probs, "attention", layer, {
-            "axis": -1, "heads": num_heads,
-        })
-        weighted = b.add_tensor(f"{prefix}.weighted", [num_heads, T, hdim], "activation", "Weighted values")
-        b.node(f"{prefix}.weighted_values", "weighted_values", "A · V", [probs, v_attn], weighted, "attention", layer, {
-            "heads": num_heads, "head_dim": hdim,
-        })
-        concat = b.add_tensor(f"{prefix}.concat", [T, q_dim], "activation", "Concatenated heads")
-        b.node(f"{prefix}.concat_heads", "concat_heads", "Concat heads", [weighted], concat, "attention", layer, {
-            "heads": num_heads, "head_dim": hdim,
-        })
-        attn_out = b.linear(
-            f"{prefix}.o_proj", "Attn output", concat, hidden_size, q_dim,
-            f"model.layers.{layer}.self_attn.o_proj.weight", "attention", layer, f"{prefix}.attn_out"
-        )
-        attn_branch = attn_out
-        if sandwich_norm:
-            attn_branch = b.norm(
-                f"{prefix}.post_attn_norm", norm_op, "Post-attn RMSNorm", attn_out, hidden_size,
-                f"model.layers.{layer}.post_attention_layernorm.weight", "attention", layer, f"{prefix}.post_attn",
-                epsilon=norm_eps,
+            if num_kv_heads < num_heads and num_heads % num_kv_heads == 0:
+                groups = num_heads // num_kv_heads
+                k_exp = b.add_tensor(f"{prefix}.k_expanded", [num_heads, T, hdim], "activation", "K repeated for GQA")
+                v_exp = b.add_tensor(f"{prefix}.v_expanded", [num_heads, T, hdim], "activation", "V repeated for GQA")
+                b.node(f"{prefix}.k_repeat", "repeat_kv", "Repeat K heads", [k_cur], k_exp, "attention", layer, {
+                    "groups": groups, "heads": num_heads, "head_dim": hdim,
+                })
+                b.node(f"{prefix}.v_repeat", "repeat_kv", "Repeat V heads", [v_cur], v_exp, "attention", layer, {
+                    "groups": groups, "heads": num_heads, "head_dim": hdim,
+                })
+                k_attn, v_attn = k_exp, v_exp
+            else:
+                k_attn, v_attn = k_cur, v_cur
+
+            scores = b.add_tensor(f"{prefix}.scores", [num_heads, T, T], "activation", "QK scores")
+            b.node(f"{prefix}.qk_dot", "qk_dot", "QKᵀ", [q_cur, k_attn], scores, "attention", layer, {
+                "heads": num_heads, "head_dim": hdim,
+            })
+            scaled = b.add_tensor(f"{prefix}.scores_scaled", [num_heads, T, T], "activation", "Scaled scores")
+            b.node(f"{prefix}.scale", "scale", "Scale 1/√d", [scores], scaled, "attention", layer, {
+                "factor": 1.0 / (hdim ** 0.5), "head_dim": hdim, "heads": num_heads,
+            })
+            masked = b.add_tensor(f"{prefix}.scores_masked", [num_heads, T, T], "activation", "Masked scores")
+            b.node(
+                f"{prefix}.mask", "causal_mask",
+                f"Sliding mask ({sliding_window})" if (is_sliding and sliding_window) else "Causal mask",
+                [scaled], masked, "attention", layer,
+                {"sliding_window": sliding_window if is_sliding else None, "heads": num_heads},
             )
-        attn_res = b.add_tensor(f"{prefix}.attn_residual", [T, hidden_size], "activation", "Attention residual")
-        b.node(f"{prefix}.attn_residual_add", "residual_add", "Attn residual", [residual_id, attn_branch],
-               attn_res, "attention", layer, {})
-
-        mid_stream = attn_res
-        if ple_dim > 0:
-            ple = b.add_tensor(f"{prefix}.ple", [T, hidden_size], "activation", "Per-layer embedding injection")
-            b.node(f"{prefix}.ple_inject", "per_layer_embedding", "PLE inject", [attn_res], ple, "attention", layer, {
-                "per_layer_dim": ple_dim, "num_layers": num_layers,
+            probs = b.add_tensor(f"{prefix}.probs", [num_heads, T, T], "activation", "Attention probabilities")
+            b.node(f"{prefix}.softmax", "softmax", "Attention softmax", [masked], probs, "attention", layer, {
+                "axis": -1, "heads": num_heads,
             })
-            mid_stream = ple
+            weighted = b.add_tensor(f"{prefix}.weighted", [num_heads, T, hdim], "activation", "Weighted values")
+            b.node(f"{prefix}.weighted_values", "weighted_values", "A · V", [probs, v_attn], weighted, "attention", layer, {
+                "heads": num_heads, "head_dim": hdim,
+            })
+            concat = b.add_tensor(f"{prefix}.concat", [T, q_dim], "activation", "Concatenated heads")
+            b.node(f"{prefix}.concat_heads", "concat_heads", "Concat heads", [weighted], concat, "attention", layer, {
+                "heads": num_heads, "head_dim": hdim,
+            })
+            attn_out = b.linear(
+                f"{prefix}.o_proj", "Attn output", concat, hidden_size, q_dim,
+                f"model.layers.{layer}.self_attn.o_proj.weight", "attention", layer, f"{prefix}.attn_out"
+            )
+            attn_branch = attn_out
+            if sandwich_norm:
+                attn_branch = b.norm(
+                    f"{prefix}.post_attn_norm", norm_op, "Post-attn RMSNorm", attn_out, hidden_size,
+                    f"model.layers.{layer}.post_attention_layernorm.weight", "attention", layer, f"{prefix}.post_attn",
+                    epsilon=norm_eps,
+                )
+            attn_res = b.add_tensor(f"{prefix}.attn_residual", [T, hidden_size], "activation", "Attention residual")
+            b.node(f"{prefix}.attn_residual_add", res_op, res_attn_label, [residual_id, attn_branch],
+                   attn_res, "attention", layer, {})
+
+            mid_stream = attn_res
+            if ple_dim > 0:
+                ple = b.add_tensor(f"{prefix}.ple", [T, hidden_size], "activation", "Per-layer embedding injection")
+                b.node(f"{prefix}.ple_inject", "per_layer_embedding", "PLE inject", [attn_res], ple, "attention", layer, {
+                    "per_layer_dim": ple_dim, "num_layers": num_layers,
+                })
+                mid_stream = ple
+
+            if not has_ffn:
+                prev_out_node = f"{prefix}.ple_inject" if ple_dim > 0 else f"{prefix}.attn_residual_add"
+                prev_out_tensor = mid_stream
+                last_tensor = mid_stream
+                continue
 
         pre_ffn = b.norm(
             f"{prefix}.pre_ffn_norm", norm_op, f"Pre-FFN {'RMSNorm' if use_rmsnorm else 'LayerNorm'}",
@@ -2260,25 +2526,31 @@ def build_skeleton_from_hf_data(
             }
             if latent_moe_dim > 0:
                 moe_attrs["latent_dim"] = latent_moe_dim
-            b.node(f"{prefix}.experts", "moe_experts", f"{num_experts} experts · top-{experts_per_tok}",
+            b.node(f"{prefix}.experts", "moe_experts", f"{num_experts} {act_label} experts · top-{experts_per_tok}",
                    [pre_ffn, route], routed, "mlp", layer, moe_attrs)
             if shared_experts > 0:
-                sg = b.linear(f"{prefix}.shared_gate", "Shared expert gate", pre_ffn, shared_inter, hidden_size,
-                              f"model.layers.{layer}.mlp.shared_expert.gate_proj.weight", "mlp", layer, f"{prefix}.shared_gate")
-                su = b.linear(f"{prefix}.shared_up", "Shared expert up", pre_ffn, shared_inter, hidden_size,
-                              f"model.layers.{layer}.mlp.shared_expert.up_proj.weight", "mlp", layer, f"{prefix}.shared_up")
-                if act_op == "silu":
-                    sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
-                    b.node(f"{prefix}.shared_act", "swiglu", f"{act_label}(gate) × up", [sg, su], sa, "mlp", layer, {})
+                if shared_is_gated:
+                    sg = b.linear(f"{prefix}.shared_gate", "Shared expert gate", pre_ffn, shared_inter, hidden_size,
+                                  f"model.layers.{layer}.mlp.shared_expert.gate_proj.weight", "mlp", layer, f"{prefix}.shared_gate")
+                    su = b.linear(f"{prefix}.shared_up", "Shared expert up", pre_ffn, shared_inter, hidden_size,
+                                  f"model.layers.{layer}.mlp.shared_expert.up_proj.weight", "mlp", layer, f"{prefix}.shared_up")
+                    if act_op == "silu":
+                        sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
+                        b.node(f"{prefix}.shared_act", "swiglu", f"{act_label}(gate) × up", [sg, su], sa, "mlp", layer, {})
+                    else:
+                        sg_act = b.add_tensor(f"{prefix}.shared_gate_act", [T, shared_inter], "activation", f"{act_label}(gate)")
+                        b.node(f"{prefix}.shared_act_op", act_op, f"Shared {act_label}", [sg], sg_act, "mlp", layer, {})
+                        sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
+                        b.node(f"{prefix}.shared_act_mul", "multiply", "Shared gate × up", [sg_act, su], sa, "mlp", layer, {})
                 else:
-                    sg_act = b.add_tensor(f"{prefix}.shared_gate_act", [T, shared_inter], "activation", f"{act_label}(gate)")
-                    b.node(f"{prefix}.shared_act_op", act_op, f"Shared {act_label}", [sg], sg_act, "mlp", layer, {})
-                    sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", f"{act_label}(gate) × up")
-                    b.node(f"{prefix}.shared_mul", "multiply", "Shared gate × up", [sg_act, su], sa, "mlp", layer, {})
+                    su = b.linear(f"{prefix}.shared_up", "Shared expert up", pre_ffn, shared_inter, hidden_size,
+                                  f"model.layers.{layer}.mlp.shared_expert.up_proj.weight", "mlp", layer, f"{prefix}.shared_up")
+                    sa = b.add_tensor(f"{prefix}.shared_act", [T, shared_inter], "activation", act_label)
+                    b.node(f"{prefix}.shared_act_op", act_op, act_label, [su], sa, "mlp", layer, {})
                 sd = b.linear(f"{prefix}.shared_down", "Shared expert down", sa, hidden_size, shared_inter,
                               f"model.layers.{layer}.mlp.shared_expert.down_proj.weight", "mlp", layer, f"{prefix}.shared_down")
                 ffn_out = b.add_tensor(f"{prefix}.moe_out", [T, hidden_size], "activation", "MoE output")
-                b.node(f"{prefix}.moe_add", "residual_add", "Routed + shared", [routed, sd], ffn_out, "mlp", layer, {})
+                b.node(f"{prefix}.moe_add", "add", "Routed + shared", [routed, sd], ffn_out, "mlp", layer, {})
             else:
                 ffn_out = routed
         elif gated_mlp:
@@ -2318,7 +2590,7 @@ def build_skeleton_from_hf_data(
                 epsilon=norm_eps,
             )
         ffn_res = b.add_tensor(f"{prefix}.ffn_residual", [T, hidden_size], "activation", "FFN residual")
-        b.node(f"{prefix}.ffn_residual_add", "residual_add", "FFN residual", [mid_stream, ffn_branch],
+        b.node(f"{prefix}.ffn_residual_add", res_op, res_ffn_label, [mid_stream, ffn_branch],
                ffn_res, "mlp", layer, {})
 
         prev_out_node = f"{prefix}.ffn_residual_add"
@@ -2434,6 +2706,50 @@ def build_skeleton_from_hf_data(
         else f"{num_layers}-layer forward order"
     )
 
+    if global_every_n and global_every_n > 1:
+        swa_part = f"SWA-{sliding_window} RoPE" if (sliding_window and uses_rope) else (f"SWA-{sliding_window}" if sliding_window else "Sliding")
+        glob_part = "Global NoPE" if global_nope else "Full"
+        line1 = f"{num_layers} layers ({global_every_n - 1}:1 {swa_part} + {glob_part}) · {num_heads} Q / {num_kv_heads} KV heads"
+    elif any(s["attention"] == "ssm" for s in schedule):
+        ssm_cnt = sum(1 for s in schedule if s["attention"] == "ssm")
+        attn_cnt = sum(1 for s in schedule if s["attention"] in ("full", "sliding"))
+        line1 = f"{num_layers} hybrid layers ({ssm_cnt} SSM · {attn_cnt} Attn) · {num_heads} Q / {num_kv_heads} KV heads"
+    else:
+        line1 = f"{num_layers} layers · {num_heads} Q / {num_kv_heads} KV heads (head_dim {head_dim})"
+
+    if is_moe:
+        dense_part = (
+            f"L1 Dense {dense_intermediate_size:,} · L2–{num_layers} "
+            if first_k_dense == 1
+            else (f"L1–{first_k_dense} Dense {dense_intermediate_size:,} · L{first_k_dense + 1}–{num_layers} " if first_k_dense > 1 else "")
+        )
+        shared_part = f" + {shared_experts} shared" if shared_experts else ""
+        line2 = f"hidden {hidden_size:,} · {dense_part}MoE: {num_experts} {act_label} experts (top-{experts_per_tok}{shared_part})"
+    else:
+        line2 = f"hidden {hidden_size:,} · FFN {dense_intermediate_size:,} ({'gated ' if gated_mlp else ''}{act_label}) · vocab {vocab_size:,}"
+
+    traits: list[str] = []
+    if vision_cfg:
+        traits.append("Vision ViT")
+    if audio_cfg:
+        traits.append("Audio Conformer")
+    if use_gated_residual:
+        traits.append("Gated residuals")
+    if qk_norm:
+        traits.append("QK RMSNorm")
+    if q_lora_rank or kv_lora_rank:
+        traits.append("MLA")
+    if num_kv_shared:
+        traits.append(f"{num_kv_shared} shared-KV")
+    if raw_max_pos:
+        traits.append(f"{_format_ctx_len(int(raw_max_pos))} context")
+    if is_moe:
+        traits.append(f"vocab {vocab_size:,}")
+    elif not traits:
+        traits.append("RoPE" if uses_rope else "Learned pos emb")
+        traits.append(f"{'RMSNorm' if use_rmsnorm else 'LayerNorm'}")
+    card_lines = [line1, line2, " · ".join(traits[:4])]
+
     skeleton: dict[str, Any] = {
         "schema_version": "0.1.0",
         "format": "llm-dataflow-skeleton",
@@ -2449,6 +2765,7 @@ def build_skeleton_from_hf_data(
             "layer_details": layer_details if use_representative else None,
             "layer_map_title": layer_map_title,
             "layer_map_subtitle": " · ".join(motifs[:3]),
+            "card_lines": card_lines,
             "precision": str(cfg.get("torch_dtype") or raw_config.get("torch_dtype") or "float32"),
             "batch_size": 1,
             "sequence_length": T,
