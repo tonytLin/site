@@ -141,7 +141,7 @@
 											<button class="llm-panel-button llm-panel-button--secondary" id="llm-download-json" type="button">Download</button>
 											<button class="llm-panel-button llm-panel-button--secondary" id="llm-open-skeleton" type="button">Open file…</button>
 										</div>
-										<input type="file" id="llm-skeleton-file" accept=".json,application/json" hidden>
+										<input type="file" id="llm-skeleton-file" accept=".json,application/json,.gguf" hidden>
 									</section>
 
 									<!-- Cached HF skeletons -->
@@ -159,7 +159,7 @@
 											<label class="llm-panel-label" for="llm-llama-url">Live llama.cpp</label>
 											<button class="llm-link-btn" id="llm-open-llama-guide" type="button">Setup guide</button>
 										</div>
-										<p class="llm-llama-desc">Connect to a local <code>llama-server</code> to stream real tokens &amp; next-token probabilities into Token Journey and Block Inspector.</p>
+										<p class="llm-llama-desc">Connect to a local <code>llama-server</code> to generate its matching architecture and stream real tokens &amp; next-token probabilities.</p>
 										<div class="llm-hf-row">
 											<input
 												class="llm-hf-input"
@@ -171,6 +171,11 @@
 												placeholder="http://127.0.0.1:8080"
 											>
 											<button class="llm-panel-button llm-hf-go" id="llm-llama-connect" type="button">Connect</button>
+										</div>
+										<div class="llm-llama-gguf-row">
+											<button class="llm-panel-button llm-panel-button--secondary llm-llama-gguf-btn" id="llm-llama-gguf-btn" type="button">Load .gguf header…</button>
+											<span class="llm-llama-gguf-hint">Exact layers, heads &amp; tensors from local file</span>
+											<input type="file" id="llm-gguf-file" accept=".gguf" hidden>
 										</div>
 										<div class="llm-llama-status" id="llm-llama-status" hidden>
 											<span class="llm-llama-dot" aria-hidden="true"></span>
@@ -452,7 +457,7 @@ winget install ggml.llamacpp</code></pre>
 						<h4>2. Start a local server (default port 8080)</h4>
 						<p>Launch <code>llama-server</code> with any Hugging Face GGUF model — this downloads a ~40 MB TinyGemma 3 model automatically and listens on <code>http://127.0.0.1:8080</code>:</p>
 						<pre class="llm-guide-code"><code>llama-server -hf ggml-org/tinygemma3-GGUF:Q8_0</code></pre>
-						<p>Leave the terminal running, keep <code>http://127.0.0.1:8080</code> in the <strong>Live llama.cpp</strong> box, and click <strong>Connect</strong>.</p>
+						<p>Leave the terminal running, keep <code>http://127.0.0.1:8080</code> in the <strong>Live llama.cpp</strong> box, and click <strong>Connect</strong>. The visualizer automatically reads the model's GGUF header (or live server metadata when offline) to render its architecture. For local-only GGUF models, click <strong>Load .gguf header…</strong> to inspect exact layers, heads, and tensors instantly.</p>
 					</div>
 					<div class="llm-guide-card">
 						<h4>3. Stream real tokens &amp; Top-20 probabilities</h4>

@@ -5,6 +5,8 @@
  * Also manages local browser caching of generated skeletons.
  */
 
+import { fetchGgufHeaderFromHuggingFace, ggufToHfConfig } from './gguf_parser.js';
+
 const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/';
 const PYODIDE_MODULE_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
 const CACHE_KEY = 'llm-viz-hf-skeleton-cache-v1';
@@ -116,32 +118,52 @@ export async function generateFromHuggingFace(rawInput, onProgress, options = {}
 
 	const configUrl = `https://huggingface.co/${repoId}/resolve/${revision}/config.json`;
 	const configRes = await fetch(configUrl);
+	let rawConfig = null;
 	if (!configRes.ok) {
 		if (configRes.status === 401 || configRes.status === 403) {
 			throw new Error(`Model "${repoId}" is gated or private on Hugging Face (HTTP ${configRes.status}). Try a public model or download its config.json.`);
 		}
 		if (configRes.status === 404) {
-			throw new Error(`Could not find config.json in "${repoId}" (revision "${revision}").`);
+			onProgress?.({
+				step: 'Fetch',
+				status: 'running',
+				title: `No config.json in ${repoId} — checking .gguf header`,
+				detail: 'Scanning repo for GGUF header metadata via HTTP Range…',
+			});
+			try {
+				const ggufInfo = await fetchGgufHeaderFromHuggingFace(repoId);
+				rawConfig = ggufToHfConfig(ggufInfo.parsed);
+				filesRead.push(ggufInfo.filename || 'model.gguf (header)');
+				onProgress?.({
+					step: 'Fetch',
+					status: 'done',
+					title: `Read GGUF header (${ggufInfo.filename})`,
+					detail: `Parsed ${ggufInfo.parsed?.kvParsed || 0} metadata keys from ${ggufInfo.filename} via HTTP Range.`,
+				});
+			} catch {
+				throw new Error(`Could not find config.json or readable GGUF metadata in "${repoId}" (revision "${revision}").`);
+			}
+		} else {
+			throw new Error(`Failed to fetch config.json from Hugging Face (HTTP ${configRes.status}).`);
 		}
-		throw new Error(`Failed to fetch config.json from Hugging Face (HTTP ${configRes.status}).`);
-	}
-	let rawConfig;
-	try {
-		rawConfig = await configRes.json();
-	} catch {
-		throw new Error(`Received invalid JSON for ${repoId}/config.json.`);
-	}
-	if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
-		throw new Error(`Expected a JSON object in ${repoId}/config.json.`);
-	}
-	filesRead.push('config.json');
+	} else {
+		try {
+			rawConfig = await configRes.json();
+		} catch {
+			throw new Error(`Received invalid JSON for ${repoId}/config.json.`);
+		}
+		if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+			throw new Error(`Expected a JSON object in ${repoId}/config.json.`);
+		}
+		filesRead.push('config.json');
 
-	onProgress?.({
-		step: 'Fetch',
-		status: 'done',
-		title: 'Read config.json',
-		detail: `Parsed ${Object.keys(rawConfig).length} top-level fields from ${repoId}/config.json`,
-	});
+		onProgress?.({
+			step: 'Fetch',
+			status: 'done',
+			title: 'Read config.json',
+			detail: `Parsed ${Object.keys(rawConfig).length} top-level fields from ${repoId}/config.json`,
+		});
+	}
 
 	// Optional: fetch model.safetensors.index.json to cross-check real checkpoint tensor names
 	onProgress?.({

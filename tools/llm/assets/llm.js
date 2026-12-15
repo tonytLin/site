@@ -32,6 +32,13 @@ import {
 	streamBridgeInference,
 	fetchBridgeTensor,
 } from './llama_client.js';
+import {
+	readGgufHeaderFromFile,
+	fetchGgufHeaderFromHuggingFace,
+	ggufToHfConfig,
+	serverMetaToHfConfig,
+	buildSkeletonFromConfigJS,
+} from './gguf_parser.js';
 
 /* --- DOM references ---------------------------------------------- */
 
@@ -89,6 +96,8 @@ const llamaOpenJourneyBtn = document.getElementById('llm-llama-open-journey');
 const openLlamaGuideBtn = document.getElementById('llm-open-llama-guide');
 const llamaGuideModal = document.getElementById('llm-llama-modal');
 const llamaGuideClose = document.getElementById('llm-llama-modal-close');
+const llamaGgufBtn = document.getElementById('llm-llama-gguf-btn');
+const ggufFileInput = document.getElementById('llm-gguf-file');
 
 // Presets
 const presetButtons = [...document.querySelectorAll('.llm-sample-actions [data-preset-url]')];
@@ -3731,6 +3740,46 @@ async function loadSampleSkeleton(url, label, activeBtn = null) {
 	renderSkeleton(data);
 }
 
+async function loadGgufFile(file) {
+	if (!file) return;
+	setPanelStatus(`Reading GGUF header from ${file.name}…`);
+	const parsed = await readGgufHeaderFromFile(file);
+	const serverHealth = liveBridge.connected ? liveBridge.health : null;
+	const cfg = ggufToHfConfig(parsed, serverHealth);
+	const displayName = file.name.replace(/\.gguf$/i, '');
+	const skeleton = validateSkeletonShape(buildSkeletonFromConfigJS(displayName, cfg, {
+		gguf_file: file.name,
+		kv_parsed: parsed.kvParsed,
+		tensor_count: parsed.tensorCount,
+	}));
+
+	setSelectedPreset(null);
+	currentAutoMapWarning = null;
+	currentVerification = null;
+	currentSkeletonText = JSON.stringify(skeleton, null, 2);
+	currentTrace = [
+		{
+			step: 'GGUF',
+			status: 'done',
+			title: `Parsed GGUF header (${file.name})`,
+			detail: `Read ${parsed.kvParsed} metadata keys${parsed.tensors.length ? ` and ${parsed.tensors.length} tensor shapes` : ''} via local File.slice() without loading weights.`,
+			fields: {
+				architecture: cfg.model_type,
+				layers: cfg.num_hidden_layers,
+				hidden_size: cfg.hidden_size,
+				heads: `${cfg.num_attention_heads}Q / ${cfg.num_key_value_heads}KV`,
+				head_dim: cfg.head_dim,
+				context_length: cfg.max_position_embeddings,
+				vocab_size: cfg.vocab_size,
+				quant: cfg.quant_type,
+			},
+		},
+	];
+	renderTraceBox(currentTrace);
+	renderSkeleton(skeleton);
+	setPanelStatus(`Rendered ${displayName} (${cfg.num_hidden_layers}L · hidden ${cfg.hidden_size} · ${cfg.num_attention_heads}Q/${cfg.num_key_value_heads}KV) from GGUF header.`);
+}
+
 async function loadCustomSkeletonSource(source) {
 	const text = String(source || '').trim();
 	if (!text) throw new Error('Paste a skeleton JSON object or URL first.');
@@ -3996,19 +4045,41 @@ async function connectLiveBridge() {
 			}
 		} else {
 			const hint = detectModelHintFromServer(health);
-			if (hint?.presetUrl && !skeletonMatchesHint(currentSkeleton, hint)) {
-				try {
-					const loaded = await fetchSkeletonData(hint.presetUrl);
-					graph = loaded.data;
-					graphText = loaded.text;
-					matchedPresetBtn = presetButtons.find((b) => b.getAttribute('data-preset-url') === hint.presetUrl) || null;
-					graphActionNote = `Synced matching ${hint.architecture || hint.modelName || 'model'} architecture (${hint.presetUrl}) for live llama-server.`;
-				} catch {
-					// Preserve current diagram cleanly if preset fetch fails
+			const hasExactGgufLoaded = Boolean(
+				currentSkeleton?.model?.source?.generated_by === 'gguf_parser.js' &&
+				!currentSkeleton?.model?.config?.estimated_from_server_meta &&
+				skeletonMatchesHint(currentSkeleton, hint)
+			);
+
+			if (hasExactGgufLoaded) {
+				graphActionNote = `Connected to llama-server (${health?.model_name || 'model'}) using your exact GGUF-derived architecture.`;
+			} else {
+				let builtFromGguf = false;
+				if (hint?.ggufHfRepo) {
+					try {
+						setPanelStatus(`Reading GGUF header for ${hint.ggufHfRepo}…`);
+						const ggufRes = await fetchGgufHeaderFromHuggingFace(hint.ggufHfRepo, hint.ggufFilename);
+						const cfg = ggufToHfConfig(ggufRes.parsed, health);
+						graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint.modelName || cfg.name, cfg, {
+							hf_gguf: ggufRes.repoId,
+							gguf_file: ggufRes.filename,
+						}));
+						graphText = JSON.stringify(graph, null, 2);
+						builtFromGguf = true;
+						graphActionNote = `Generated ${cfg.model_type} architecture from ${ggufRes.filename} GGUF header (${cfg.num_hidden_layers}L, hidden ${cfg.hidden_size}, ${cfg.num_attention_heads}Q/${cfg.num_key_value_heads}KV).`;
+					} catch {
+						// Offline or HF unavailable -> fall back to server metadata synthesis below
+					}
 				}
-			}
-			if (!graphActionNote) {
-				graphActionNote = `Connected to llama-server (${health?.model_name || 'model'}) while preserving the active architecture diagram.`;
+				if (!builtFromGguf) {
+					const cfg = serverMetaToHfConfig(health);
+					graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint?.modelName || health?.model_name, cfg, {
+						llama_server: baseUrl,
+						model_alias: health?.model_alias || health?.model_name || '',
+					}));
+					graphText = JSON.stringify(graph, null, 2);
+					graphActionNote = `Generated ${cfg.model_type} architecture from live llama-server metadata (hidden ${cfg.hidden_size}, vocab ${cfg.vocab_size.toLocaleString()}, ${cfg.num_hidden_layers}L est. — load local .gguf header for exact layer/head counts).`;
+				}
 			}
 		}
 
@@ -4406,13 +4477,30 @@ skeletonFileInput?.addEventListener('change', async () => {
 	const file = skeletonFileInput.files && skeletonFileInput.files[0];
 	if (!file) return;
 	try {
-		const text = await file.text();
-		await loadCustomSkeletonSource(text);
+		if (/\.gguf$/i.test(file.name)) {
+			await loadGgufFile(file);
+		} else {
+			const text = await file.text();
+			await loadCustomSkeletonSource(text);
+		}
 		if (jsonModal) jsonModal.hidden = true;
 	} catch (err) {
-		setPanelStatus(err?.message || 'Could not read skeleton file.', true);
+		setPanelStatus(err?.message || 'Could not read model file.', true);
 	} finally {
 		skeletonFileInput.value = '';
+	}
+});
+
+llamaGgufBtn?.addEventListener('click', () => ggufFileInput?.click());
+ggufFileInput?.addEventListener('change', async () => {
+	const file = ggufFileInput.files && ggufFileInput.files[0];
+	if (!file) return;
+	try {
+		await loadGgufFile(file);
+	} catch (err) {
+		setPanelStatus(err?.message || `Could not parse GGUF header from ${file.name}.`, true);
+	} finally {
+		ggufFileInput.value = '';
 	}
 });
 

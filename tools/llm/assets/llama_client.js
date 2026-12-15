@@ -231,16 +231,20 @@ export function detectModelHintFromServer(health) {
 		presetUrl = '/tools/llm/assets/skeletons/nano-gpt.json';
 	}
 
-	// Extract a clean HF repo ID when alias looks like `org/repo` (excluding GGUF-only repos)
+	// Extract a clean HF repo ID when alias looks like `org/repo` (with ggufHfRepo preserved for GGUF-only repos)
 	let hfRepo = null;
-	const aliasClean = String(health?.model_alias || health?.model_name || '')
-		.trim()
-		.replace(/:[^/\s]+$/, '');
+	let ggufHfRepo = null;
+	const rawAlias = String(health?.model_alias || health?.model_name || '').trim();
+	const quantMatch = /:([A-Za-z0-9._-]+)$/.exec(rawAlias);
+	const quantTag = quantMatch ? quantMatch[1] : (health?.model_ftype ? String(health.model_ftype) : null);
+	const aliasClean = rawAlias.replace(/:[^/\s]+$/, '');
 	if (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(aliasClean)) {
-		if (!/gguf$/i.test(aliasClean)) {
+		ggufHfRepo = aliasClean;
+		if (!/gguf/i.test(aliasClean)) {
 			hfRepo = aliasClean;
 		}
 	}
+	const ggufFilename = modelPath ? `${extractBasename(modelPath)}.gguf` : '';
 
 	const rawMeta = (health?.meta && typeof health.meta === 'object') ? health.meta : {};
 	const meta = {
@@ -253,6 +257,9 @@ export function detectModelHintFromServer(health) {
 
 	return {
 		hfRepo,
+		ggufHfRepo,
+		ggufFilename,
+		quantTag,
 		presetUrl,
 		modelName: modelName || 'llama-server',
 		architecture,
