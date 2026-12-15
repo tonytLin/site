@@ -41,7 +41,6 @@ const tooltip = document.getElementById('llm-tooltip');
 const resetButton = document.getElementById('llm-reset');
 const headToggleButton = document.getElementById('llm-head-toggle');
 const scaleToggleButton = document.getElementById('llm-scale-toggle');
-const branch3DButton = document.getElementById('llm-3d-toggle');
 const layerMapToggleButton = document.getElementById('llm-layermap-toggle');
 const modelCardToggleButton = document.getElementById('llm-modelcard-toggle');
 const flowToggleButton = document.getElementById('llm-flow-toggle');
@@ -286,7 +285,6 @@ const liveBridge = {
 	lastGenerated: null,
 };
 let expandAllHeads = true;
-let branchView3D = false;
 let blockScaleMode = 'relative';
 let lastLayoutIsMobile = false;
 let modelCardHidden = false;
@@ -1410,39 +1408,6 @@ function skeletonShortLabel(node) {
 	return label;
 }
 
-function semanticBranchLane(node) {
-	const id = String(node.id || '').toLowerCase();
-	const section = String(node.section || '').toLowerCase();
-
-	// Deep front auxiliary branches (Indexer, Engram lookup, PLE, Position embed, Loop blend)
-	if (/(^|[._])(index|idx)_|index_wq|index_wk|index_score|index_topk|lookahead|engram_lookup|(^|[._])ple_|position_lookup|loop_blend/.test(id)) {
-		return -2;
-	}
-	// Outer back branches: Shared expert, Compressor, V path, SSM Δt / C / KDA β
-	if (/shared_gate|shared_up|shared_act|shared_down|wkv_c|wgate_c|compress_pool|compress_norm|compressed_rope|compressed_read/.test(id)) {
-		return 2;
-	}
-	if (/(^|[._])(v_(proj|slice|reshape|norm|repeat)|shared_v|\bwv\b|dt_slice|dt_proj|c_slice|c_proj|beta_proj|decay_proj)/.test(id)) {
-		return 2;
-	}
-	// Inner front branches: Q path, MLP gate, MoE router/experts, SSM Z-gate
-	if (/(^|[._])(q_proj|q_slice|q_reshape|q_norm|q_rope|wq_a|wq_b|\bwq\b)/.test(id)) {
-		return -1;
-	}
-	if (/(^|[._])(gate_proj|moe_gate|route|experts|z_gate|z_proj|z_slice|z_silu|gate_silu)/.test(id) || (section === 'mlp' && /(^|[._])gate/.test(id))) {
-		return -1;
-	}
-	// Inner back branches: K / KV latent path, MLP up, SSM B
-	if (/(^|[._])(k_proj|k_slice|k_reshape|k_norm|k_rope|k_repeat|wkv|kv_norm|window_rope|shared_k|kv_concat|\bwk\b)/.test(id)) {
-		return 1;
-	}
-	if (/(^|[._])(up_proj|b_proj|bc_proj|b_slice)/.test(id) || (section === 'mlp' && /(^|[._])up/.test(id))) {
-		return 1;
-	}
-	// Central architectural spine
-	return 0;
-}
-
 /* --- Main Skeleton 3D Scene Builder ------------------------------ */
 
 function resolveTemplateLayerForEntry(skeleton, entry) {
@@ -1545,7 +1510,6 @@ function renderSkeleton(skeleton) {
 	clearScene();
 	syncLightingForTheme();
 	stage.classList.add('llm-skeleton-mode');
-	stage.classList.toggle('llm-3d-mode', branchView3D);
 	document.body.classList.add('llm-skeleton-active');
 
 	const pal = palette();
@@ -1661,10 +1625,10 @@ function renderSkeleton(skeleton) {
 	lastLayoutIsMobile = isMobileLayout;
 	const mobileBoost = isMobileLayout ? 1.28 : 1.0;
 	const scaleRelBoost = blockScaleMode === 'relative' ? 1.18 : 1.0;
-	const columnGap = Math.round((branchView3D ? 62 : 34 * scaleRelBoost) * mobileBoost);
-	const rankGap = Number(((branchView3D ? 15.2 : 11.6 * scaleRelBoost) * mobileBoost).toFixed(2));
-	const labelSpace = Number(((branchView3D ? 5.2 : 4.4) * (isMobileLayout ? 1.2 : 1.0)).toFixed(2));
-	const itemGap = Number(((branchView3D ? 5.6 : 9.4 * scaleRelBoost) * mobileBoost).toFixed(2));
+	const columnGap = Math.round(34 * scaleRelBoost * mobileBoost);
+	const rankGap = Number((11.6 * scaleRelBoost * mobileBoost).toFixed(2));
+	const labelSpace = Number((4.4 * (isMobileLayout ? 1.2 : 1.0)).toFixed(2));
+	const itemGap = Number((9.4 * scaleRelBoost * mobileBoost).toFixed(2));
 	const headerHeight = isMobileLayout ? 6.8 : 6.0;
 
 	// Layout each column via Sugiyama rank + barycenter crossing minimization
@@ -1843,59 +1807,6 @@ function renderSkeleton(skeleton) {
 				item.z = 0;
 				itemX += slotW + itemGap;
 			}
-			if (branchView3D) {
-				const LANE_Z_STEP = isMobileLayout ? 17.5 : 15.6;
-				const LANE_X_STEP = isMobileLayout ? 2.8 : 2.4;
-				const MIN_Z_SEP = isMobileLayout ? 14.0 : 12.6;
-				const mainNodes = groupItems.filter((item) => item.kind === 'node');
-
-				// Assign semantic Z-lanes so parallel streams form clean, persistent 3D planes
-				const byLane = new Map();
-				for (const item of mainNodes) {
-					const lane = semanticBranchLane(item.node);
-					item.branchLane = lane;
-					if (!byLane.has(lane)) byLane.set(lane, []);
-					byLane.get(lane).push(item);
-				}
-				for (const [baseLane, bucket] of byLane.entries()) {
-					const count = bucket.length;
-					bucket.forEach((item, idx) => {
-						const spread = count > 1 ? (idx - (count - 1) / 2) * 0.82 : 0;
-						item._lanePos = baseLane + spread;
-					});
-				}
-				// Guarantee non-overlapping Z separation within the rank
-				mainNodes.sort((a, b) => (a._lanePos - b._lanePos) || ((orderIndex.get(a.node.id)?.index ?? 0) - (orderIndex.get(b.node.id)?.index ?? 0)));
-				for (const item of mainNodes) {
-					item.z = item._lanePos * LANE_Z_STEP;
-				}
-				for (let i = 1; i < mainNodes.length; i++) {
-					const minZ = mainNodes[i - 1].z + MIN_Z_SEP;
-					if (mainNodes[i].z < minZ) mainNodes[i].z = minZ;
-				}
-				// Re-center only if pushed asymmetrically while preserving lane 0 anchor when single-node rank
-				if (mainNodes.length > 1) {
-					const avgRaw = mainNodes.reduce((s, it) => s + it._lanePos * LANE_Z_STEP, 0) / mainNodes.length;
-					const avgNow = mainNodes.reduce((s, it) => s + it.z, 0) / mainNodes.length;
-					const shiftZ = avgNow - avgRaw;
-					if (Math.abs(shiftZ) > 0.01) {
-						for (const item of mainNodes) item.z -= shiftZ;
-					}
-				}
-				// Apply gentle X stagger reinforcing camera projection (from +X,+Z, -Z shifts right and +Z shifts left)
-				for (const item of mainNodes) {
-					item.relX = -(item.z / LANE_Z_STEP) * LANE_X_STEP;
-				}
-				// Place each weight cleanly beside its target op in the exact same depth plane
-				for (const item of groupItems) {
-					if (item.kind !== 'weight') continue;
-					const main = mainNodes.find((n) => n.node.id === item.node.id);
-					if (main) {
-						item.z = main.z;
-						item.relX = main.relX - (main.w / 2 + item.w / 2 + (isMobileLayout ? 3.6 : 3.0));
-					}
-				}
-			}
 			column.items.push(...groupItems);
 			if (!column.rankBounds) column.rankBounds = new Map();
 			const rankTopY = Math.max(...groupItems.map((it) => it.y + it.h / 2));
@@ -1904,51 +1815,15 @@ function renderSkeleton(skeleton) {
 			column.width = Math.max(column.width || 0, groupWidth);
 			cursor += labelSpace + maxH + rankGap;
 		}
-		if (branchView3D && column.items.length) {
-			let minRelX = Infinity;
-			let maxRelX = -Infinity;
-			for (const item of column.items) {
-				minRelX = Math.min(minRelX, item.relX - item.w / 2);
-				maxRelX = Math.max(maxRelX, item.relX + item.w / 2);
-			}
-			const midRelX = (minRelX + maxRelX) / 2;
-			for (const item of column.items) item.relX -= midRelX;
-			column.width = Math.max(22, (maxRelX - minRelX) + 5.0);
-
-			// Compute exact projected screen-X footprint for the 3D camera yaw (0.70, 0.30, 1.56) -> cos=0.912, sin=0.410
-			let minProjX = Infinity;
-			let maxProjX = -Infinity;
-			for (const item of column.items) {
-				const halfD = item.headInfo ? headStackDepth(item) / 2 : 0.6;
-				const z = item.z || 0;
-				const pLeft = (item.relX - item.w / 2) * 0.912 - (z + halfD) * 0.410;
-				const pRight = (item.relX + item.w / 2) * 0.912 - (z - halfD) * 0.410;
-				minProjX = Math.min(minProjX, pLeft);
-				maxProjX = Math.max(maxProjX, pRight);
-			}
-			column.minProjX = minProjX;
-			column.maxProjX = maxProjX;
-		}
 		column.height = cursor;
 		totalWidth += column.width || 0;
 	}
 
-	// Compute per-gap spacing (in 3D branches mode, guarantee clear horizontal separation between projected Z-stacks)
 	const gapAfter = [];
 	let totalGaps = 0;
 	for (let i = 0; i < columnOrder.length - 1; i++) {
-		let gap = columnGap;
-		if (branchView3D) {
-			const cA = columns.get(columnOrder[i].key);
-			const cB = columns.get(columnOrder[i + 1].key);
-			if (cA && cB && Number.isFinite(cA.maxProjX) && Number.isFinite(cB.minProjX)) {
-				const neededCenterDelta = (cA.maxProjX - cB.minProjX + 26.0) / 0.912;
-				const neededGap = neededCenterDelta - ((cA.width || 0) + (cB.width || 0)) / 2;
-				gap = Math.max(columnGap, neededGap);
-			}
-		}
-		gapAfter.push(gap);
-		totalGaps += gap;
+		gapAfter.push(columnGap);
+		totalGaps += columnGap;
 	}
 
 	totalWidth += totalGaps;
@@ -2088,12 +1963,6 @@ function renderSkeleton(skeleton) {
 		}
 	}
 
-	// Precompute scene depth extent for back-routed shared KV arcs
-	let minSceneZ = 0;
-	for (const item of [...nodeItems.values(), ...weightItems.values()]) {
-		const halfD = item.headInfo ? headStackDepth(item) / 2 : 0.6;
-		minSceneZ = Math.min(minSceneZ, (item.z || 0) - halfD);
-	}
 	activeColumnsMap = columns;
 
 	// Precompute incoming/outgoing port offsets so multi-input nodes (QKᵀ, A·V, Add) never overlap arrows
@@ -2151,7 +2020,7 @@ function renderSkeleton(skeleton) {
 		return val;
 	};
 
-	const isHorizBlocked = (col, rank, x1, x2, excludeSet, zFilter = null) => {
+	const isHorizBlocked = (col, rank, x1, x2, excludeSet) => {
 		const info = col && col.rankBounds ? col.rankBounds.get(rank) : null;
 		if (!info) return false;
 		const minX = Math.min(x1, x2);
@@ -2161,16 +2030,12 @@ function renderSkeleton(skeleton) {
 			const oLeft = other.x - other.w / 2 - 0.75;
 			const oRight = other.x + other.w / 2 + 0.75;
 			if (oRight < minX || oLeft > maxX) continue;
-			if (zFilter !== null) {
-				const zHalf = (other.headInfo ? headStackDepth(other) / 2 : 0.65) + 1.5;
-				if (Math.abs((other.z || 0) - zFilter) >= zHalf) continue;
-			}
 			return true;
 		}
 		return false;
 	};
 
-	const findClearVerticalX = (col, rStart, rEnd, preferredX, zFilter = null) => {
+	const findClearVerticalX = (col, rStart, rEnd, preferredX) => {
 		if (!col || !col.items) return preferredX;
 		const candidates = [
 			preferredX,
@@ -2186,10 +2051,6 @@ function renderSkeleton(skeleton) {
 				if (other.rank <= rStart || other.rank >= rEnd) continue;
 				const xHalf = other.w / 2 + 0.9;
 				if (Math.abs(other.x - cx) >= xHalf) continue;
-				if (zFilter !== null) {
-					const zHalf = (other.headInfo ? headStackDepth(other) / 2 : 0.65) + 1.8;
-					if (Math.abs((other.z || 0) - zFilter) >= zHalf) continue;
-				}
 				blocked = true;
 				break;
 			}
@@ -2198,30 +2059,25 @@ function renderSkeleton(skeleton) {
 		return null;
 	};
 
-	const routeWithGutter = (srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common, is3D) => {
+	const routeWithGutter = (srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common) => {
 		const zFlat = Math.max(sZ, tZ) + 0.18;
-		const exitBlocked = isHorizBlocked(srcCol, source.rank, source.x, railX, new Set([source]), is3D ? sZ : null);
-		const entryBlocked = isHorizBlocked(dstCol, target.rank, railX, target.x, new Set([target]), is3D ? tZ : null);
+		const exitBlocked = isHorizBlocked(srcCol, source.rank, source.x, railX, new Set([source]));
+		const entryBlocked = isHorizBlocked(dstCol, target.rank, railX, target.x, new Set([target]));
 		const pts = [];
 
-		let departY = source.y;
 		if (exitBlocked) {
 			const srcRankBox = srcCol?.rankBounds?.get(source.rank);
 			const sy = source.y - source.h / 2 - 0.08;
 			const exitIdx = nextLane(rankElbowLane, `${source.columnKey}:out:${source.rank}`);
-			departY = (srcRankBox ? srcRankBox.bottomY : (source.y - source.h / 2)) - 1.5 - (exitIdx % 4) * 0.72;
-			pts.push([sx, sy, is3D ? sZ : zFlat]);
-			pts.push([sx, departY, is3D ? sZ : zFlat]);
-			pts.push([railX, departY, is3D ? sZ : zFlat]);
+			const departY = (srcRankBox ? srcRankBox.bottomY : (source.y - source.h / 2)) - 1.5 - (exitIdx % 4) * 0.72;
+			pts.push([sx, sy, zFlat]);
+			pts.push([sx, departY, zFlat]);
+			pts.push([railX, departY, zFlat]);
 		} else {
 			const movingLeft = railX < source.x;
 			const sideX = source.x + (movingLeft ? -(source.w / 2 + 0.08) : (source.w / 2 + 0.08));
-			pts.push([sideX, source.y, is3D ? sZ : zFlat]);
-			pts.push([railX, source.y, is3D ? sZ : zFlat]);
-		}
-
-		if (is3D && Math.abs(sZ - tZ) > 0.25) {
-			pts.push([railX, departY, tZ]);
+			pts.push([sideX, source.y, zFlat]);
+			pts.push([railX, source.y, zFlat]);
 		}
 
 		if (entryBlocked) {
@@ -2229,14 +2085,14 @@ function renderSkeleton(skeleton) {
 			const ty = target.y + target.h / 2 + 0.1;
 			const entryIdx = nextLane(rankElbowLane, `${target.columnKey}:in:${target.rank}`);
 			const entryY = (dstRankBox ? dstRankBox.topY : (target.y + target.h / 2)) + 1.8 + (entryIdx % 4) * 0.72;
-			pts.push([railX, entryY, is3D ? tZ : zFlat]);
-			pts.push([tx, entryY, is3D ? tZ : zFlat]);
-			pts.push([tx, ty, is3D ? tZ : zFlat]);
+			pts.push([railX, entryY, zFlat]);
+			pts.push([tx, entryY, zFlat]);
+			pts.push([tx, ty, zFlat]);
 		} else {
 			const fromLeft = railX < target.x;
 			const sideX = target.x + (fromLeft ? -(target.w / 2 + 0.12) : (target.w / 2 + 0.12));
-			pts.push([railX, target.y, is3D ? tZ : zFlat]);
-			pts.push([sideX, target.y, is3D ? tZ : zFlat]);
+			pts.push([railX, target.y, zFlat]);
+			pts.push([sideX, target.y, zFlat]);
 		}
 
 		addCleanArrow(pts, { ...common, fillet: 1.5 });
@@ -2316,10 +2172,10 @@ function renderSkeleton(skeleton) {
 				toId: edge.to,
 			};
 
-			// Case 1: Cross-column shared_kv -> clean violet arc behind all columns & 3D planes
+			// Case 1: Cross-column shared_kv -> clean violet arc behind all columns
 			if (!sameCol && isSharedKv) {
 				const lane = sharedKvLane++;
-				const backZ = (branchView3D ? minSceneZ - 4.8 : -3.4) - lane * 1.15;
+				const backZ = -3.4 - lane * 1.15;
 				const sx = source.x;
 				const sy = source.y;
 				const tx = target.x;
@@ -2379,20 +2235,20 @@ function renderSkeleton(skeleton) {
 					? (srcCol.right + dstCol.left) / 2
 					: (dstCol.right + srcCol.left) / 2;
 				const laneX = gapCenter + (lane % 2 === 0 ? 1 : -1) * Math.ceil(lane / 2) * 1.45;
-				routeWithGutter(srcCol, dstCol, source, target, source.x, target.x, laneX, sZ, tZ, { ...common, fillet: 1.8 }, branchView3D);
+				routeWithGutter(srcCol, dstCol, source, target, source.x, target.x, laneX, sZ, tZ, { ...common, fillet: 1.8 });
 				continue;
 			}
 
-			// Case 3: Same-column skip edge (rankDiff > 1, both Flat & 3D) -> clear vertical corridor or obstacle-free gutter
+			// Case 3: Same-column skip edge (rankDiff > 1) -> clear vertical corridor or obstacle-free gutter
 			if (sameCol && rankDiff > 1 && srcCol) {
 				const sx = source.x + portOffsetX(source, outgoingBySource.get(edge.from), edge);
 				const tx = target.x + portOffsetX(target, incomingByTarget.get(edge.to), edge);
 				if (isResidual) {
 					const lane = nextLane(leftGutterLane, srcCol.key);
-					const railX = srcCol.left - (branchView3D ? 2.8 : 2.6) - lane * 1.5;
-					routeWithGutter(srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common, branchView3D);
+					const railX = srcCol.left - 2.6 - lane * 1.5;
+					routeWithGutter(srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common);
 				} else {
-					const clearX = findClearVerticalX(srcCol, source.rank, target.rank, sx, branchView3D ? sZ : null);
+					const clearX = findClearVerticalX(srcCol, source.rank, target.rank, sx);
 					if (clearX !== null) {
 						const sy = source.y - source.h / 2 - 0.08;
 						const ty = target.y + target.h / 2 + 0.1;
@@ -2401,7 +2257,7 @@ function renderSkeleton(skeleton) {
 						const elbowIdx = nextLane(rankElbowLane, entryGapKey);
 						const topCeiling = (dstRankBox ? dstRankBox.topY : (target.y + target.h / 2));
 						const busY = topCeiling + 1.8 + (elbowIdx % 4) * 0.72;
-						const midZ = branchView3D ? tZ : Math.max(sZ, tZ) + 0.14;
+						const midZ = Math.max(sZ, tZ) + 0.14;
 						const pts = [[sx, sy, sZ]];
 						if (Math.abs(clearX - sx) > 0.25) {
 							const srcRankBox = srcCol.rankBounds?.get(source.rank);
@@ -2418,9 +2274,9 @@ function renderSkeleton(skeleton) {
 					} else {
 						const goLeft = source.x < srcCol.centerX && target.x <= srcCol.centerX;
 						const lane = nextLane(goLeft ? leftGutterLane : rightGutterLane, srcCol.key);
-						const offset = (branchView3D ? 2.8 : 2.6) + lane * 1.5;
+						const offset = 2.6 + lane * 1.5;
 						const railX = goLeft ? (srcCol.left - offset) : (srcCol.right + offset);
-						routeWithGutter(srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common, branchView3D);
+						routeWithGutter(srcCol, dstCol, source, target, sx, tx, railX, sZ, tZ, common);
 					}
 				}
 				continue;
@@ -2432,10 +2288,7 @@ function renderSkeleton(skeleton) {
 			const sy = source.y - source.h / 2 - 0.08;
 			const ty = target.y + target.h / 2 + 0.1;
 
-			if (
-				alignedMultiHeadX !== null
-				|| (Math.abs(tx - sx) < 0.3 && (!branchView3D || Math.abs(tZ - sZ) < 0.35))
-			) {
+			if (alignedMultiHeadX !== null || Math.abs(tx - sx) < 0.3) {
 				addCleanArrow([[sx, sy, sZ], [tx, ty, tZ]], { ...common, fillet: 0 });
 			} else {
 				const gapKey = `${source.columnKey}:${source.rank}`;
@@ -2446,30 +2299,18 @@ function renderSkeleton(skeleton) {
 				const spanY = sy - ty;
 				const frac = THREE.MathUtils.clamp(0.46 + ((elbowIdx % 5) - 2) * 0.095, 0.24, 0.74);
 				const busY = sy - spanY * frac;
-				if (branchView3D) {
-					addCleanArrow(
-						[
-							[sx, sy, sZ],
-							[sx, busY, sZ],
-							[tx, busY, tZ],
-							[tx, ty, tZ],
-						],
-						{ ...common, fillet: Math.min(1.4, spanY * 0.3) }
-					);
-				} else {
-					const midZ = headCount > 1
-						? (sZ + tZ) / 2
-						: (sZ + tZ) / 2 + ((elbowIdx % 5) - 2) * 0.22;
-					addCleanArrow(
-						[
-							[sx, sy, sZ],
-							[sx, busY, midZ],
-							[tx, busY, midZ],
-							[tx, ty, tZ],
-						],
-						{ ...common, fillet: Math.min(1.15, spanY * 0.28) }
-					);
-				}
+				const midZ = headCount > 1
+					? (sZ + tZ) / 2
+					: (sZ + tZ) / 2 + ((elbowIdx % 5) - 2) * 0.22;
+				addCleanArrow(
+					[
+						[sx, sy, sZ],
+						[sx, busY, midZ],
+						[tx, busY, midZ],
+						[tx, ty, tZ],
+					],
+					{ ...common, fillet: Math.min(1.15, spanY * 0.28) }
+				);
 			}
 		}
 	}
@@ -2749,8 +2590,8 @@ function mountHeaderOverlays() {
 function syncLayerMapVisibility(refit = true) {
 	mountHeaderOverlays();
 	if (layerMapToggleButton) {
-		layerMapToggleButton.hidden = !hasLayerSchedule;
-		layerMapToggleButton.textContent = layerMapHidden ? 'Show layer map' : 'Hide layer map';
+		layerMapToggleButton.hidden = !(hasLayerSchedule && layerMapHidden);
+		layerMapToggleButton.textContent = 'Show layer map';
 	}
 	if (refit && !hasInteracted) configureCamera();
 }
@@ -2860,10 +2701,9 @@ function configureCamera() {
 	const hudBottomPx = 76;
 	const availFrac = THREE.MathUtils.clamp(1 - (hudTopPx + hudBottomPx) / viewportH, 0.42, 0.88);
 
-	const effectiveW = branchView3D ? (size.x * 0.912 + size.z * 0.410) : size.x;
 	const fitHeight = (size.y / availFrac) / (2 * Math.tan(verticalFov / 2));
-	const fitWidth = effectiveW / (2 * Math.tan(verticalFov / 2) * camera.aspect);
-	const distance = Math.max(fitHeight, fitWidth) * (branchView3D ? 1.06 : 1.05);
+	const fitWidth = size.x / (2 * Math.tan(verticalFov / 2) * camera.aspect);
+	const distance = Math.max(fitHeight, fitWidth) * 1.05;
 
 	// Shift target upward (and rightward on screen away from 44px mobile rail) so scene centers cleanly
 	const visibleWorldH = 2 * distance * Math.tan(verticalFov / 2);
@@ -2874,9 +2714,7 @@ function configureCamera() {
 		center.x -= visibleWorldW * (22 / Math.max(240, stage.clientWidth));
 	}
 
-	const direction = branchView3D
-		? new THREE.Vector3(0.70, 0.30, 1.56).normalize()
-		: new THREE.Vector3(0.55, 0.22, 1.0).normalize();
+	const direction = new THREE.Vector3(0.55, 0.22, 1.0).normalize();
 	camera.position.copy(center).add(direction.multiplyScalar(distance));
 	controls.target.copy(center);
 	controls.minDistance = distance * 0.015;
@@ -2914,7 +2752,9 @@ function resize() {
 
 function resetView() {
 	hideTooltip();
-	showModelCard();
+	modelCardHidden = false;
+	layerMapHidden = false;
+	syncLayerMapVisibility(false);
 	hasInteracted = false;
 	configureCamera();
 }
@@ -4422,7 +4262,7 @@ scaleToggleButton?.addEventListener('click', () => {
 });
 
 layerMapToggleButton?.addEventListener('click', () => {
-	layerMapHidden = !layerMapHidden;
+	layerMapHidden = false;
 	syncLayerMapVisibility();
 });
 
@@ -4476,12 +4316,6 @@ mmGuideClose?.addEventListener('click', () => {
 });
 mmGuideModal?.addEventListener('click', (e) => {
 	if (e.target === mmGuideModal) mmGuideModal.hidden = true;
-});
-
-branch3DButton?.addEventListener('click', () => {
-	branchView3D = !branchView3D;
-	if (branch3DButton) branch3DButton.textContent = branchView3D ? 'Flat layout' : '3D branches';
-	if (currentSkeleton) renderSkeleton(currentSkeleton);
 });
 
 flowToggleButton?.addEventListener('click', () => {
