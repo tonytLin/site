@@ -96,8 +96,6 @@ const llamaOpenJourneyBtn = document.getElementById('llm-llama-open-journey');
 const openLlamaGuideBtn = document.getElementById('llm-open-llama-guide');
 const llamaGuideModal = document.getElementById('llm-llama-modal');
 const llamaGuideClose = document.getElementById('llm-llama-modal-close');
-const llamaGgufBtn = document.getElementById('llm-llama-gguf-btn');
-const ggufFileInput = document.getElementById('llm-gguf-file');
 
 // Presets
 const presetButtons = [...document.querySelectorAll('.llm-sample-actions [data-preset-url]')];
@@ -3672,14 +3670,14 @@ function refreshCacheUI() {
 		loadBtn.addEventListener('click', () => {
 			if (liveBridge.connected) disconnectLiveBridge(true);
 			setSelectedPreset(null);
-			if (hfUrlInput) hfUrlInput.value = entry.repoId;
+			if (hfUrlInput && entry.revision !== 'live') hfUrlInput.value = entry.repoId;
 			currentTrace = entry.trace || [];
 			currentVerification = entry.verification || null;
 			currentAutoMapWarning = entry.autoMapWarning || entry.skeleton?.model?.auto_map_warning || null;
 			currentSkeletonText = JSON.stringify(entry.skeleton, null, 2);
 			renderTraceBox([
 				{ step: 'Cache', status: 'done', title: `Loaded ${entry.repoId} from browser cache`, detail: `${entry.nodes} ops · ${entry.edges} edges (cached locally)` },
-				...currentTrace.map((t) => ({ ...t, status: t.status || 'done' })),
+				...currentTrace.filter((t) => t && t.step !== 'Cache').map((t) => ({ ...t, status: t.status || 'done' })),
 			]);
 			renderSkeleton(entry.skeleton);
 		});
@@ -3755,7 +3753,8 @@ async function loadGgufFile(file) {
 
 	setSelectedPreset(null);
 	currentAutoMapWarning = null;
-	currentVerification = null;
+	const verification = verifySkeleton(skeleton);
+	currentVerification = verification;
 	currentSkeletonText = JSON.stringify(skeleton, null, 2);
 	currentTrace = [
 		{
@@ -3776,6 +3775,14 @@ async function loadGgufFile(file) {
 		},
 	];
 	renderTraceBox(currentTrace);
+	saveCachedSkeleton({
+		repoId: file.name,
+		revision: 'live',
+		skeleton,
+		trace: currentTrace,
+		verification,
+	});
+	refreshCacheUI();
 	renderSkeleton(skeleton);
 	setPanelStatus(`Rendered ${displayName} (${cfg.num_hidden_layers}L · hidden ${cfg.hidden_size} · ${cfg.num_attention_heads}Q/${cfg.num_key_value_heads}KV) from GGUF header.`);
 }
@@ -4021,7 +4028,21 @@ async function connectLiveBridge() {
 		llamaConnectBtn.disabled = true;
 		llamaConnectBtn.textContent = 'Connecting…';
 	}
+	const liveSteps = [];
+	const pushStep = (entry) => {
+		const idx = liveSteps.findIndex((s) => s.step === entry.step && s.status === 'running');
+		if (idx >= 0) liveSteps[idx] = entry;
+		else liveSteps.push(entry);
+		renderTraceBox(liveSteps);
+	};
+
 	setPanelStatus(`Connecting to llama.cpp at ${baseUrl}…`);
+	pushStep({
+		step: 'Connect',
+		status: 'running',
+		title: `Connecting to llama.cpp at ${baseUrl}`,
+		detail: 'Probing /health, /props, and /v1/models…',
+	});
 	try {
 		const health = await checkBridgeHealth(baseUrl);
 		const isPlainServer = health?.mode === 'llama-server';
@@ -4030,56 +4051,147 @@ async function connectLiveBridge() {
 		const modeTag = isPlainServer
 			? 'llama-server'
 			: ((health?.mode === 'bridge' || health?.mode === 'llama.cpp' || health?.source === 'ggml_cgraph') ? 'ggml_cgraph' : 'mock');
+		const hint = detectModelHintFromServer(health);
+		const cacheKey = String(
+			health?.model_alias ||
+			(hint?.ggufHfRepo ? `${hint.ggufHfRepo}${hint.quantTag ? `:${hint.quantTag}` : ''}` : '') ||
+			health?.model_name ||
+			`llama:${baseUrl}`
+		).trim();
+
+		pushStep({
+			step: 'Connect',
+			status: 'done',
+			title: `Connected to live ${modeTag}`,
+			detail: `${health?.model_name || cacheKey} (${health?.n_ctx ? `ctx ${health.n_ctx.toLocaleString()}` : 'ready'})`,
+			fields: {
+				url: baseUrl,
+				mode: health?.mode || modeTag,
+				source: health?.source || modeTag,
+				model: health?.model_name || cacheKey,
+				n_ctx: health?.n_ctx ?? '—',
+			},
+		});
 
 		let graph = null;
 		let graphText = null;
-		let matchedPresetBtn = null;
-		let graphActionNote = '';
+		let verification = null;
+		let autoMapWarning = null;
+		const cached = getCachedSkeleton(cacheKey);
+		const canUseCached = Boolean(
+			cached?.skeleton &&
+			!cached.skeleton?.model?.config?.estimated_from_server_meta &&
+			(!supportsGraph || health?.shouldReplaceGraph === false)
+		);
 
-		if (health?.shouldReplaceGraph !== false && supportsGraph) {
+		if (canUseCached) {
+			graph = validateSkeletonShape(cached.skeleton);
+			graphText = JSON.stringify(graph, null, 2);
+			verification = cached.verification || verifySkeleton(graph);
+			autoMapWarning = cached.autoMapWarning || graph?.model?.auto_map_warning || null;
+			pushStep({
+				step: 'Cache',
+				status: 'done',
+				title: `Loaded ${cacheKey} from browser cache`,
+				detail: `${graph.graph.nodes.length} ops · ${graph.graph.edges.length} edges (cached locally)`,
+			});
+			if (Array.isArray(cached.trace)) {
+				for (const t of cached.trace) {
+					if (t && t.step !== 'Cache' && t.step !== 'Connect') {
+						liveSteps.push({ ...t, status: t.status || 'done' });
+					}
+				}
+				renderTraceBox(liveSteps);
+			}
+		} else if (health?.shouldReplaceGraph !== false && supportsGraph) {
+			pushStep({
+				step: 'Graph',
+				status: 'running',
+				title: 'Fetching live ggml_cgraph skeleton',
+				detail: `GET ${baseUrl}/graph`,
+			});
 			const fetched = await fetchBridgeGraph(baseUrl);
 			if (fetched) {
 				graph = validateSkeletonShape(fetched);
 				graphText = JSON.stringify(graph, null, 2);
-				graphActionNote = `Loaded live architecture graph from ${baseUrl}/graph (${graph.graph.nodes.length} ops, ${graph.graph.edges.length} edges).`;
+				verification = verifySkeleton(graph);
+				pushStep({
+					step: 'Graph',
+					status: 'done',
+					title: `Loaded live ggml_cgraph (${graph.graph.nodes.length} ops)`,
+					detail: `${graph.graph.edges.length} edges extracted from llama.cpp compute graph.`,
+				});
 			}
 		} else {
-			const hint = detectModelHintFromServer(health);
-			const hasExactGgufLoaded = Boolean(
-				currentSkeleton?.model?.source?.generated_by === 'gguf_parser.js' &&
-				!currentSkeleton?.model?.config?.estimated_from_server_meta &&
-				skeletonMatchesHint(currentSkeleton, hint)
-			);
-
-			if (hasExactGgufLoaded) {
-				graphActionNote = `Connected to llama-server (${health?.model_name || 'model'}) using your exact GGUF-derived architecture.`;
-			} else {
-				let builtFromGguf = false;
-				if (hint?.ggufHfRepo) {
-					try {
-						setPanelStatus(`Reading GGUF header for ${hint.ggufHfRepo}…`);
-						const ggufRes = await fetchGgufHeaderFromHuggingFace(hint.ggufHfRepo, hint.ggufFilename);
-						const cfg = ggufToHfConfig(ggufRes.parsed, health);
-						graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint.modelName || cfg.name, cfg, {
-							hf_gguf: ggufRes.repoId,
-							gguf_file: ggufRes.filename,
-						}));
-						graphText = JSON.stringify(graph, null, 2);
-						builtFromGguf = true;
-						graphActionNote = `Generated ${cfg.model_type} architecture from ${ggufRes.filename} GGUF header (${cfg.num_hidden_layers}L, hidden ${cfg.hidden_size}, ${cfg.num_attention_heads}Q/${cfg.num_key_value_heads}KV).`;
-					} catch {
-						// Offline or HF unavailable -> fall back to server metadata synthesis below
-					}
-				}
-				if (!builtFromGguf) {
-					const cfg = serverMetaToHfConfig(health);
-					graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint?.modelName || health?.model_name, cfg, {
-						llama_server: baseUrl,
-						model_alias: health?.model_alias || health?.model_name || '',
+			let builtFromSource = false;
+			if (hint?.ggufHfRepo) {
+				pushStep({
+					step: 'Fetch',
+					status: 'running',
+					title: `Reading GGUF header from ${hint.ggufHfRepo}`,
+					detail: `HTTP Range request for ${hint.ggufFilename || 'GGUF metadata'}…`,
+				});
+				try {
+					const ggufRes = await fetchGgufHeaderFromHuggingFace(hint.ggufHfRepo, hint.ggufFilename);
+					const cfg = ggufToHfConfig(ggufRes.parsed, health);
+					graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint.modelName || cfg.name, cfg, {
+						hf_gguf: ggufRes.repoId,
+						gguf_file: ggufRes.filename,
 					}));
 					graphText = JSON.stringify(graph, null, 2);
-					graphActionNote = `Generated ${cfg.model_type} architecture from live llama-server metadata (hidden ${cfg.hidden_size}, vocab ${cfg.vocab_size.toLocaleString()}, ${cfg.num_hidden_layers}L est. — load local .gguf header for exact layer/head counts).`;
+					builtFromSource = true;
+					pushStep({
+						step: 'Fetch',
+						status: 'done',
+						title: `Read GGUF header (${ggufRes.filename})`,
+						detail: `Parsed ${ggufRes.parsed?.kvParsed || 0} metadata keys -> ${cfg.model_type} (${cfg.num_hidden_layers}L, hidden ${cfg.hidden_size}, ${cfg.num_attention_heads}Q/${cfg.num_key_value_heads}KV).`,
+						fields: {
+							architecture: cfg.model_type,
+							layers: cfg.num_hidden_layers,
+							hidden_size: cfg.hidden_size,
+							heads: `${cfg.num_attention_heads}Q / ${cfg.num_key_value_heads}KV`,
+							context_length: cfg.max_position_embeddings,
+							vocab_size: cfg.vocab_size,
+						},
+					});
+				} catch {
+					// HF offline / unreachable -> try hfRepo or offline server meta fallback below
 				}
+			}
+
+			if (!builtFromSource && hint?.hfRepo) {
+				try {
+					const hfRes = await generateFromHuggingFace(hint.hfRepo, pushStep);
+					graph = validateSkeletonShape(hfRes.skeleton);
+					graphText = hfRes.text || JSON.stringify(graph, null, 2);
+					verification = hfRes.verification;
+					autoMapWarning = hfRes.autoMapWarning || graph?.model?.auto_map_warning || null;
+					builtFromSource = true;
+				} catch {
+					// Fall back to server metadata synthesis below
+				}
+			}
+
+			if (!builtFromSource) {
+				const cfg = serverMetaToHfConfig(health);
+				graph = validateSkeletonShape(buildSkeletonFromConfigJS(hint?.modelName || health?.model_name, cfg, {
+					llama_server: baseUrl,
+					model_alias: health?.model_alias || health?.model_name || '',
+				}));
+				graphText = JSON.stringify(graph, null, 2);
+				pushStep({
+					step: 'Fetch',
+					status: 'done',
+					title: 'Built architecture from llama-server metadata',
+					detail: `Generated ${cfg.model_type} diagram (hidden ${cfg.hidden_size}, vocab ${cfg.vocab_size.toLocaleString()}, ${cfg.num_hidden_layers}L est.) from /v1/models + /props.`,
+					fields: {
+						architecture: cfg.model_type,
+						layers: cfg.num_hidden_layers,
+						hidden_size: cfg.hidden_size,
+						context_length: cfg.max_position_embeddings,
+						vocab_size: cfg.vocab_size,
+					},
+				});
 			}
 		}
 
@@ -4111,28 +4223,25 @@ async function connectLiveBridge() {
 			llamaConnectBtn.classList.add('llm-panel-button--disconnect');
 		}
 
-		currentTrace = [
-			{
-				step: 'Live',
-				status: 'done',
-				title: `Connected to live ${modeTag}`,
-				detail: graphActionNote,
-				fields: {
-					url: baseUrl,
-					mode: health?.mode || modeTag,
-					source: health?.source || modeTag,
-					model: health?.model_name || graph?.model?.name || currentSkeleton?.model?.name || '—',
-					layers: health?.n_layers ?? graph?.model?.config?.num_hidden_layers ?? currentSkeleton?.model?.config?.num_hidden_layers ?? '—',
-					n_ctx: health?.n_ctx ?? '—',
-				},
-			},
-		];
+		currentTrace = liveSteps.map((t) => ({ ...t, status: t.status || 'done' }));
 		renderTraceBox(currentTrace);
 
 		if (graph) {
-			setSelectedPreset(matchedPresetBtn);
-			currentAutoMapWarning = null;
-			currentVerification = null;
+			verification = verification || verifySkeleton(graph);
+			if (!canUseCached) {
+				saveCachedSkeleton({
+					repoId: cacheKey,
+					revision: 'live',
+					skeleton: graph,
+					trace: currentTrace,
+					verification,
+					autoMapWarning,
+				});
+				refreshCacheUI();
+			}
+			setSelectedPreset(null);
+			currentAutoMapWarning = autoMapWarning;
+			currentVerification = verification;
 			currentSkeletonText = graphText;
 			renderSkeleton(graph);
 		} else {
@@ -4488,19 +4597,6 @@ skeletonFileInput?.addEventListener('change', async () => {
 		setPanelStatus(err?.message || 'Could not read model file.', true);
 	} finally {
 		skeletonFileInput.value = '';
-	}
-});
-
-llamaGgufBtn?.addEventListener('click', () => ggufFileInput?.click());
-ggufFileInput?.addEventListener('change', async () => {
-	const file = ggufFileInput.files && ggufFileInput.files[0];
-	if (!file) return;
-	try {
-		await loadGgufFile(file);
-	} catch (err) {
-		setPanelStatus(err?.message || `Could not parse GGUF header from ${file.name}.`, true);
-	} finally {
-		ggufFileInput.value = '';
 	}
 });
 

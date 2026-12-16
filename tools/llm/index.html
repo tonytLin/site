@@ -172,11 +172,6 @@
 											>
 											<button class="llm-panel-button llm-hf-go" id="llm-llama-connect" type="button">Connect</button>
 										</div>
-										<div class="llm-llama-gguf-row">
-											<button class="llm-panel-button llm-panel-button--secondary llm-llama-gguf-btn" id="llm-llama-gguf-btn" type="button">Load .gguf header…</button>
-											<span class="llm-llama-gguf-hint">Exact layers, heads &amp; tensors from local file</span>
-											<input type="file" id="llm-gguf-file" accept=".gguf" hidden>
-										</div>
 										<div class="llm-llama-status" id="llm-llama-status" hidden>
 											<span class="llm-llama-dot" aria-hidden="true"></span>
 											<span class="llm-llama-status-text" id="llm-llama-status-text"></span>
@@ -457,16 +452,29 @@ winget install ggml.llamacpp</code></pre>
 						<h4>2. Start a local server (default port 8080)</h4>
 						<p>Launch <code>llama-server</code> with any Hugging Face GGUF model — this downloads a ~40 MB TinyGemma 3 model automatically and listens on <code>http://127.0.0.1:8080</code>:</p>
 						<pre class="llm-guide-code"><code>llama-server -hf ggml-org/tinygemma3-GGUF:Q8_0</code></pre>
-						<p>Leave the terminal running, keep <code>http://127.0.0.1:8080</code> in the <strong>Live llama.cpp</strong> box, and click <strong>Connect</strong>. The visualizer automatically reads the model's GGUF header (or live server metadata when offline) to render its architecture. For local-only GGUF models, click <strong>Load .gguf header…</strong> to inspect exact layers, heads, and tensors instantly.</p>
+						<p>Leave the terminal running, keep <code>http://127.0.0.1:8080</code> in the <strong>Live llama.cpp</strong> box, and click <strong>Connect</strong>. Just like the Hugging Face URL generator, it automatically fetches the model's architecture metadata, renders the matching diagram, logs the steps under <strong>Pipeline &amp; files read</strong>, and saves it into <strong>Cached models</strong>.</p>
 					</div>
 					<div class="llm-guide-card">
 						<h4>3. Stream real tokens &amp; Top-20 probabilities</h4>
 						<p>Enter a prompt and click <strong>Run live</strong>. <strong>Token Journey</strong> updates with real prompt tokenization and next-token predictions, and clicking any Output Head / LM Head block in 3D reveals the real Top-10 / Top-20 probability distribution.</p>
 					</div>
 					<div class="llm-guide-card">
-						<h4>4. Standard llama-server vs. optional llama-viz-bridge</h4>
-						<p><strong>Standard <code>llama-server</code> (port <code>8080</code>)</strong>: zero custom build — streams real tokenization, generated tokens, and Top-20 LM Head probabilities onto your current or matched architecture diagram.</p>
-						<p style="margin-top:6px"><strong>Optional <code>llama-viz-bridge</code> (port <code>8081</code>)</strong>: custom C++ <code>cb_eval</code> server (or <code>mock_bridge.py</code>) in <code>tools/llm/llama-viz-bridge/</code> — additionally captures per-layer activation RMS/min/max/mean, sparklines, active MoE experts, attention weights, and per-layer Logit Lens.</p>
+						<h4>4. Optional: <code>llama-viz-bridge</code> (Per-Layer Activations &amp; Logit Lens)</h4>
+						<p>Standard <code>llama-server</code> (port <code>8080</code>) gives real tokens and Top-20 LM Head predictions with zero custom build. To also inspect <strong>live intermediate layer RMS / min / max / mean, 32-point sparklines, active MoE experts, attention weights, and layer-by-layer Logit Lens</strong>, run the optional <code>llama-viz-bridge</code> server on port <code>8081</code> and connect to <code>http://127.0.0.1:8081</code>:</p>
+						<p style="margin-top:6px"><strong>Quick mock test (no compiler or GGUF needed):</strong></p>
+						<pre class="llm-guide-code"><code>python3 tools/llm/llama-viz-bridge/mock_bridge.py --port 8081 --skeleton amazon-ergo</code></pre>
+						<p style="margin-top:6px"><strong>Native C++ bridge (real <code>ggml_cgraph</code> + <code>cb_eval</code> inspection):</strong></p>
+						<pre class="llm-guide-code"><code># 1. Build llama.cpp once
+git clone https://github.com/ggml-org/llama.cpp.git ~/llama.cpp
+cmake -S ~/llama.cpp -B ~/llama.cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build ~/llama.cpp/build -j
+
+# 2. Build &amp; run llama-viz-bridge (--no-flash-attn exposes attention scores)
+cd tools/llm/llama-viz-bridge
+cmake -B build -DLLAMA_CPP_DIR=~/llama.cpp
+cmake --build build -j
+./build/llama-viz-bridge --model /path/to/model.gguf --port 8081 --ctx 2048 --n-gpu-layers 99 --no-flash-attn</code></pre>
+						<p style="margin-top:6px">For a remote GPU server over SSH, forward the port locally first: <code>ssh -N -L 8080:127.0.0.1:8080 user@gpu-box</code> (or <code>8081:127.0.0.1:8081</code> for the C++ bridge).</p>
 					</div>
 				</div>
 			</div>
